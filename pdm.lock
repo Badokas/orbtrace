@@ -5,10 +5,10 @@
 groups = ["default", "test"]
 strategy = ["inherit_metadata"]
 lock_version = "4.5.0"
-content_hash = "sha256:52b87d9b8ffdc3595be14eda92753710d75786a44a31aef56187330d95216a69"
+content_hash = "sha256:085316445b5e29dd82aa0bf702379d30d610553041631fb7a6b6eca3d957c02c"
 
 [[metadata.targets]]
-requires_python = ">=3.10"
+requires_python = ">=3.10,<3.12"
 
 [[package]]
 name = "amaranth"
