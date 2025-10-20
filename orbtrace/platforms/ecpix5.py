@@ -83,5 +83,7 @@ class Platform(lambdaconcept_ecpix5.Platform):
     @classmethod
     def get_profile(cls, profile):
         return {
-            'default': {},
+            'default': {
+                'with_physical_uart': False,
+            },
         }[profile]

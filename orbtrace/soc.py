@@ -20,6 +20,7 @@ from .amaranth_glue.dfu import DFUHandler
 from .usb_serialnumber import USBSerialNumberHandler
 
 from .cdc_acm import ACMRequestHandler
+from .physical_uart_acm import PhysicalUARTACMRequestHandler
 
 from .flash_uid import FlashUID
 from .flashwriter import FlashWriter
@@ -29,6 +30,8 @@ from .led_ctrl import LEDCtrl
 from .reset import Reset
 
 from .git_version import get_version, get_version_bcd
+
+from litex.soc.cores import uart
 
 from usb_protocol.types      import USBTransferType, USBRequestType, USBStandardRequests, USBRequestRecipient, DescriptorTypes
 from usb_protocol.emitters.descriptors import cdc
@@ -45,7 +48,7 @@ from litespi import LiteSPI
 from .usb_allocator import USBAllocator
 
 class OrbSoC(SoCCore):
-    def __init__(self, platform, sys_clk_freq, with_debug, with_trace, with_target_power, with_dfu, with_reset_csr, with_test_io, usb_vid, usb_pid, led_default, bootloader_auto_reset, **kwargs):
+    def __init__(self, platform, sys_clk_freq, with_debug, with_trace, with_target_power, with_dfu, with_reset_csr, with_test_io, usb_vid, usb_pid, led_default, bootloader_auto_reset, with_physical_uart=False, **kwargs):
 
         # SoCCore
         SoCCore.__init__(self, platform, sys_clk_freq,
@@ -64,6 +67,9 @@ class OrbSoC(SoCCore):
         # LEDs
         self.add_leds(led_default)
 
+        # Blinky
+        # self.add_blinky_one()
+
         # Bootloader auto reset
         if bootloader_auto_reset:
             self.add_auto_reset()
@@ -71,6 +77,7 @@ class OrbSoC(SoCCore):
         # Reset CSR
         if with_reset_csr:
             self.add_reset_csr()
+            # self.add_blinky_two()
 
         # USB
         self.add_usb(usb_vid, usb_pid)
@@ -82,6 +89,10 @@ class OrbSoC(SoCCore):
         # USB UART
         if kwargs['uart_name'] == 'stream':
             self.add_usb_uart(self.uart)
+
+        # Physical UART to USB bridge (like FTDI)
+        if with_physical_uart:
+            self.add_physical_uart_bridge()
 
         # USB Bridge
         self.add_usb_bridge()
@@ -135,6 +146,22 @@ class OrbSoC(SoCCore):
         )
 
         self.comb += programn.eq(~reset)
+
+    # def add_blinky_one(self):
+    #     led = self.platform.request("userled1", 0)
+    #     counter = Signal(26)
+    #     # combinatorial assignment
+    #     self.comb += led.eq(counter[25])
+    #     # synchronous assignement
+    #     self.sync += counter.eq(counter + 1)
+
+    # def add_blinky_two(self):
+    #     led = self.platform.request("userled2", 0)
+    #     counter = Signal(25)
+    #     # combinatorial assignment
+    #     self.comb += led.eq(counter[24])
+    #     # synchronous assignement
+    #     self.sync += counter.eq(counter + 1)
 
     def add_reset_csr(self):
         programn = self.platform.request('programn')
@@ -217,6 +244,14 @@ class OrbSoC(SoCCore):
 
         self.add_usb_control_handler(handler)
 
+        # self.led_vtref.r.eq(1) # dbg
+        # self.led_vtref.g.eq(1) # dbg
+        # self.led_vtref.b.eq(1) # dbg
+
+        # self.led_vtpwr.r.eq(1) # dbg
+        # self.led_vtpwr.g.eq(1) # dbg
+        # self.led_vtpwr.b.eq(1) # dbg
+
         self.comb += [
             pads.vtref_en.eq(self.wrapper.from_amaranth(handler.vtref_en)),
             pads.vtref_sel.eq(self.wrapper.from_amaranth(handler.vtref_sel)),
@@ -228,6 +263,14 @@ class OrbSoC(SoCCore):
 
             self.led_vtpwr.b.eq(pads.vtpwr_en),
             self.led_vtpwr.r.eq(pads.vtpwr_en & pads.vtpwr_sel),
+
+            # self.led_vtref.r.eq(1),
+            # self.led_vtref.g.eq(1),
+            # self.led_vtref.b.eq(1),
+
+            # self.led_vtpwr.r.eq(1),
+            # self.led_vtpwr.g.eq(1),
+            # self.led_vtpwr.b.eq(1),
         ]
 
     def add_debug(self):
@@ -252,13 +295,22 @@ class OrbSoC(SoCCore):
 
         # LEDs
         if hasattr(self, 'led_debug'):
+
+            # self.led_debug.r.eq(1) # dbg
+            # self.led_debug.g.eq(1) # dbg
+            # self.led_debug.b.eq(1) # dbg
+
             self.comb += [
                 If(self.cmsis_dap.running,
                     self.led_debug.g.eq(1),
                 ).Elif(self.cmsis_dap.connected,
                     self.led_debug.r.eq(1),
                     self.led_debug.g.eq(1),
-                ),
+                # ).Else(
+                #     self.led_debug.r.eq(1), # dbg
+                #     self.led_debug.g.eq(1), # dbg
+                #     self.led_debug.b.eq(1), # dbg
+                ), # v9eng
             ]
 
         if with_v1:
@@ -412,6 +464,11 @@ class OrbSoC(SoCCore):
 
         # LEDs
         if hasattr(self, 'led_trace'):
+
+            # self.led_trace.r.eq(1) # dbg
+            # self.led_trace.g.eq(1) # dbg
+            # self.led_trace.b.eq(1) # dbg
+
             self.comb += [
                 If(self.trace.led_overrun,
                     self.led_trace.r.eq(1),
@@ -420,6 +477,10 @@ class OrbSoC(SoCCore):
                 ).Elif(self.trace.led_clk,
                     self.led_trace.r.eq(1),
                     self.led_trace.g.eq(1),
+                # ).Else(
+                #     self.led_trace.r.eq(1), # dbg
+                #     self.led_trace.g.eq(1), # dbg
+                #     self.led_trace.b.eq(1), # dbg
                 ),
             ]
 
@@ -478,7 +539,7 @@ class OrbSoC(SoCCore):
         self.usb.add_endpoint(ep)
 
         cdc = ClockDomainCrossing(ep.sink.description, 'sys', 'usb', depth = 8)
-        
+
         pipeline = Pipeline(self.trace, cdc, ep)
         self.submodules += cdc, pipeline
 
@@ -510,6 +571,7 @@ class OrbSoC(SoCCore):
             (gpio[3].data, gpio[3].dir),
             (gpio[4].data, gpio[4].dir),
             (gpio[5].data, gpio[5].dir),
+            # (gpio[6].data, gpio[6].dir),
 
             # Button
             (btn,),
@@ -546,7 +608,7 @@ class OrbSoC(SoCCore):
             i.bFunctionClass = 2 # CDC
             i.bFunctionSubclass = 2
             i.bFunctionProtocol = 0
-        
+
         # Communications interface descriptor.
         with self.usb_conf_desc.InterfaceDescriptor() as i:
             i.bInterfaceNumber   = comm_if
@@ -611,6 +673,151 @@ class OrbSoC(SoCCore):
         # Control request handler.
         handler = ACMRequestHandler(comm_if)
         self.add_usb_control_handler(handler)
+
+    def add_physical_uart_bridge(self):
+        """
+        Add a USB-UART bridge for physical serial communication.
+        This creates a CDC ACM interface that bridges USB to a physical UART,
+        similar to FTDI or CH340 USB-serial adapters.
+        """
+        # Create physical UART PHY with default baud rate
+        uart_pads = self.platform.request('serial0')
+        self.submodules.physical_uart_phy = uart.UARTPHY(uart_pads, self.sys_clk_freq, 115200)
+
+        # USB interface allocation
+        comm_if = self.usb_alloc.interface(with_winusb=False)
+        comm_ep = self.usb_alloc.in_ep()
+
+        data_if     = self.usb_alloc.interface(with_winusb=False)
+        data_in_ep  = self.usb_alloc.in_ep()
+        data_out_ep = self.usb_alloc.out_ep()
+
+        # IAD descriptor for Windows compatibility
+        with self.usb_conf_desc.InterfaceAssociationDescriptor() as i:
+            i.bFirstInterface = comm_if
+            i.bInterfaceCount = 2
+            i.bFunctionClass = 2 # CDC
+            i.bFunctionSubclass = 2
+            i.bFunctionProtocol = 0
+
+        # Communications interface descriptor
+        with self.usb_conf_desc.InterfaceDescriptor() as i:
+            i.bInterfaceNumber   = comm_if
+            i.bInterfaceClass    = 0x02 # CDC
+            i.bInterfaceSubclass = 0x02 # ACM
+            i.bInterfaceProtocol = 0x01 # AT commands / UART
+
+            i.iInterface = 'Physical UART'
+
+            i.add_subordinate_descriptor(cdc.HeaderDescriptorEmitter())
+
+            union = cdc.UnionFunctionalDescriptorEmitter()
+            union.bControlInterface      = comm_if
+            union.bSubordinateInterface0 = data_if
+            i.add_subordinate_descriptor(union)
+
+            call_management = cdc.CallManagementFunctionalDescriptorEmitter()
+            call_management.bDataInterface = data_if
+            i.add_subordinate_descriptor(call_management)
+
+            with i.EndpointDescriptor() as e:
+                e.bEndpointAddress = 0x80 | comm_ep
+                e.bmAttributes     = 0x03
+                e.wMaxPacketSize   = 512
+                e.bInterval        = 11
+
+        # Data interface descriptor
+        with self.usb_conf_desc.InterfaceDescriptor() as i:
+            i.bInterfaceNumber   = data_if
+            i.bInterfaceClass    = 0x0a # CDC data
+            i.bInterfaceSubclass = 0x00
+            i.bInterfaceProtocol = 0x00
+
+            with i.EndpointDescriptor() as e:
+                e.bEndpointAddress = 0x80 | data_in_ep
+                e.wMaxPacketSize   = 512
+
+            with i.EndpointDescriptor() as e:
+                e.bEndpointAddress = data_out_ep
+                e.wMaxPacketSize   = 512
+
+        # USB endpoint handlers
+        in_ep = USBStreamInEndpoint(
+            endpoint_number = data_in_ep,
+            max_packet_size = 512,
+        )
+        self.usb.add_endpoint(in_ep)
+
+        out_ep = USBStreamOutEndpoint(
+            endpoint_number = data_out_ep,
+            max_packet_size = 512,
+        )
+        self.usb.add_endpoint(out_ep)
+
+        # Stream clock domain crossing
+        in_cdc = ClockDomainCrossing(in_ep.sink.description, 'sys', 'usb')
+        out_cdc = ClockDomainCrossing(out_ep.source.description, 'usb', 'sys')
+
+        # Create bidirectional pipeline: USB OUT -> UART TX, UART RX -> USB IN
+        pipeline = Pipeline(out_ep, out_cdc, self.physical_uart_phy, in_cdc, in_ep)
+        pipeline.comb += in_ep.sink.last.eq(1)
+
+        self.submodules += in_cdc, out_cdc, pipeline
+
+        # Control request handler for CDC ACM
+        handler = PhysicalUARTACMRequestHandler(comm_if)
+        self.add_usb_control_handler(handler)
+
+        # Synchronize baud rate changes from USB domain to sys domain
+        self.submodules.uart_baud_ps = PulseSynchronizer('usb', 'sys')
+        self.comb += self.uart_baud_ps.i.eq(self.wrapper.from_amaranth(handler.baud_rate_strobe))
+
+        # Baud rate from handler (directly accessible, synchronized via pulse)
+        baud_rate_from_handler = self.wrapper.from_amaranth(handler.baud_rate)
+        
+        # Pre-calculate tuning words for common baud rates
+        # tuning_word = int((baudrate / sys_clk_freq) * 2**32)
+        common_bauds = {
+            9600:    int((9600    / self.sys_clk_freq) * (2**32)),
+            19200:   int((19200   / self.sys_clk_freq) * (2**32)),
+            38400:   int((38400   / self.sys_clk_freq) * (2**32)),
+            57600:   int((57600   / self.sys_clk_freq) * (2**32)),
+            115200:  int((115200  / self.sys_clk_freq) * (2**32)),
+            230400:  int((230400  / self.sys_clk_freq) * (2**32)),
+            460800:  int((460800  / self.sys_clk_freq) * (2**32)),
+            921600:  int((921600  / self.sys_clk_freq) * (2**32)),
+            1000000: int((1000000 / self.sys_clk_freq) * (2**32)),
+            2000000: int((2000000 / self.sys_clk_freq) * (2**32)),
+        }
+        
+        # Default tuning word (115200 baud)
+        default_tuning = common_bauds[115200]
+        tuning_word = Signal(32, reset=default_tuning)
+        tuning_word_update = Signal()
+        
+        # Build case statement for baud rate lookup using nested If statements
+        baud_update_logic = tuning_word.eq(tuning_word)  # Default: keep current
+        for baud, tuning in reversed(list(common_bauds.items())):
+            baud_update_logic = If(baud_rate_from_handler == baud,
+                tuning_word.eq(tuning)
+            ).Else(
+                baud_update_logic
+            )
+        
+        # Stage 1: Update tuning word when baud rate changes
+        self.sync += [
+            tuning_word_update.eq(0),
+            If(self.uart_baud_ps.o,
+                baud_update_logic,
+                tuning_word_update.eq(1),
+            ),
+        ]
+        
+        # Stage 2: Apply tuning word to UART PHY on next cycle
+        self.sync += If(tuning_word_update,
+            self.physical_uart_phy.tx.tuning_word.eq(tuning_word),
+            self.physical_uart_phy.rx.tuning_word.eq(tuning_word),
+        )
 
     def add_usb_bridge(self):
         mem_request_handler = MemRequestHandler()
@@ -730,12 +937,12 @@ class OrbSoC(SoCCore):
             d.bcdUSB             = 2.1 # Support BOS descriptors
             d.bcdDevice          = get_version_bcd()
 
-            d.iManufacturer      = "Orbcode"
-            d.iProduct           = "Orbtrace Bootloader" if pid == 0x3442 else "Orbtrace Test" if pid == 0x0001 else "Orbtrace"
+            d.iManufacturer      = "VOID9"
+            d.iProduct           = "TRASOS Bootloader" if pid == 0x3442 else "TRASOS Test" if pid == 0x0001 else "TRASOS"
             d.iSerialNumber      = "N/A"
-            
+
             d.bNumConfigurations = 1
-            
+
 
         # Store iSerialNumber so handler can be overridden.
         self.usb_serial_idx = d.fields['iSerialNumber']

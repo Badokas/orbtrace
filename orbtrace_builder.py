@@ -52,6 +52,8 @@ def main():
     parser_orbtrace.add_argument('--without-target-power', action = 'store_false', dest = 'with_target_power')
     parser_orbtrace.add_argument('--with-dfu', choices = ['bootloader', 'runtime'], help = 'Enable DFU support')
     parser_orbtrace.add_argument('--with-test-io', action = 'store_true', help = 'Enable test IO')
+    parser_orbtrace.add_argument('--with-physical-uart', action = 'store_true', help = 'Enable physical UART to USB bridge (like FTDI)')
+    parser_orbtrace.add_argument('--without-physical-uart', action = 'store_false', dest = 'with_physical_uart')
 
     parser_orbtrace.add_argument('--usb-vid', type = lambda x: int(x, 16), default = 0x1209, help = 'USB Vendor ID')
     parser_orbtrace.add_argument('--usb-pid', type = lambda x: int(x, 16), default = 0x3443, help = 'USB Product ID')
@@ -84,6 +86,7 @@ def main():
         with_dfu = args.with_dfu,
         with_reset_csr = args.with_reset_csr,
         with_test_io = args.with_test_io,
+        with_physical_uart = args.with_physical_uart,
         usb_vid = args.usb_vid,
         usb_pid = args.usb_pid,
         led_default = args.led_default,

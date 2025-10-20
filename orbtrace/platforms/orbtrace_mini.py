@@ -229,6 +229,7 @@ class Platform(LatticePlatform):
                 'with_debug': True,
                 'with_trace': True,
                 'with_target_power': True,
+                'with_physical_uart': False,
                 #'with_dfu': 'runtime',
                 'ecppack_bootaddr': '0x0',
                 'ecppack_freq': 62.0,
@@ -239,6 +240,7 @@ class Platform(LatticePlatform):
                 'uart_name': 'stream',
                 'with_debug': False,
                 'with_trace': False,
+                'with_physical_uart': False,
                 'with_dfu': 'bootloader',
                 'usb_pid': 0x3442,
                 'led_default': 0xd, # status=purple
@@ -255,6 +257,7 @@ class Platform(LatticePlatform):
                 'with_trace': False,
                 'with_reset_csr': True,
                 'with_test_io': True,
+                'with_physical_uart': False,
                 'with_dfu': 'bootloader',
                 'usb_pid': 0x0001,
                 'led_default': 0xe, # status=cyan
