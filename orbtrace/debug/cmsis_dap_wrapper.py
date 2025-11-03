@@ -20,6 +20,12 @@ class CMSIS_DAP(Module):
         self.connected = Signal()
         self.running = Signal()
 
+        # SWO configuration outputs (directly exposed for trace core connection)
+        self.swo_mode = Signal(8)
+        self.swo_baudrate = Signal(32)
+        self.swo_mode_strobe = Signal()
+        self.swo_baudrate_strobe = Signal()
+
         stream_in = StreamInterface()
         stream_out = StreamInterface()
 
@@ -49,3 +55,9 @@ class CMSIS_DAP(Module):
 
         wrapper.connect(self.connected, dap.connected)
         wrapper.connect(self.running, dap.running)
+
+        # SWO configuration signals
+        wrapper.connect(self.swo_mode, dap.swo_mode_out)
+        wrapper.connect(self.swo_baudrate, dap.swo_baudrate_out)
+        wrapper.connect(self.swo_mode_strobe, dap.swo_mode_strobe)
+        wrapper.connect(self.swo_baudrate_strobe, dap.swo_baudrate_strobe)
