@@ -296,7 +296,7 @@ class CMSIS_DAP(Elaboratable):
         self.respRdPtr      = Signal(range(QUEUE_RESP_DEPTH)) # Read pointer for response queue
         self.execNumCmd     = Signal(8)      # Number of commands to execute in current packet
         self.execCmdCount   = Signal(8)      # Commands executed so far in current packet
-        self.execState      = Signal(4)      # State machine for execute/queue processing
+        self.execState      = Signal(8)      # State machine for execute/queue processing
         self.queuePackets   = Signal(8)      # Number of queued packets
         self.savedRxBlock   = Signal(7*8)    # Saved rxBlock for nested command processing
         self.savedRxLen     = Signal(3)      # Saved rxLen
@@ -304,6 +304,7 @@ class CMSIS_DAP(Elaboratable):
         self.execFromQueue  = Signal()       # Flag indicating we're executing from queue
         self.respPktStart   = Signal(range(QUEUE_RESP_DEPTH)) # Start of current response packet
         self.respPktCmdCnt  = Signal(8)      # Command count for current response packet
+        self.dispatcher_return = Signal(2)   # 0=Standard, 1=ExecuteCommands, 2=ExecuteQueued
 
         self.dbgif      = dbgif
 
@@ -311,58 +312,82 @@ class CMSIS_DAP(Elaboratable):
     def RESP_Invalid(self, m):
         # Simply transmit an 'invalid' packet back
         m.d.sync += [
-            self.txBlock.word_select(0,8).eq(C(DAP_Invalid,8)),
-            self.txLen.eq(1)
+            self.txBlock.word_select(self.txLen, 8).eq(C(DAP_Invalid,8)),
+            self.txLen.eq(self.txLen + 1)
         ]
-        m.next = 'RESPOND'
+        m.next = 'COMPLETE_COMMAND'
     # ----------------------------------------------------------------------------------
     def RESP_Info(self, m):
         # <b:0x00> <b:requestId>
         # Transmit requested information packet back
-        m.next = 'RESPOND'
+        m.next = 'COMPLETE_COMMAND'
 
         with m.Switch(self.rxBlock.word_select(1,8)):
             # These cases are not implemented in this gateware
             # Get the Vendor ID, Product ID, Serial Number, Target Device Vendor, Target Device Name,
             # Target Board Vendor, Target Board Name
             with m.Case(0x01, 0x02, 0x03, 0x05, 0x06, 0x07, 0x08):
-                m.d.sync += [ self.txLen.eq(2), self.txBlock[8:16].eq(Cat(C(0,8))) ]
+                m.d.sync += [ self.txBlock.word_select(self.txLen, 8).eq(0), self.txLen.eq(self.txLen + 1) ]
             with m.Case(0x04): # Get the CMSIS-DAP Firmware Version (string)
-                m.d.sync += [ self.txLen.eq(3+DAP_PROTOCOL_STRING_LEN),
-                              self.txBlock.bit_select(8,8+(2+DAP_PROTOCOL_STRING_LEN)*8).eq(DAP_PROTOCOL_STRING) ]
+                m.d.sync += [ self.txBlock.bit_select(self.txLen*8, (1 + DAP_PROTOCOL_STRING_LEN)*8).eq(DAP_PROTOCOL_STRING),
+                              self.txLen.eq(self.txLen + 1 + DAP_PROTOCOL_STRING_LEN) ]
             with m.Case(0x09): # Get the Product Firmware version (string)
-                m.d.sync += [ self.txLen.eq(3+DAP_VERSION_STRING_LEN),
-                              self.txBlock.bit_select(8,8+(2+DAP_VERSION_STRING_LEN)*8).eq(DAP_VERSION_STRING)  ]
+                m.d.sync += [ self.txBlock.bit_select(self.txLen*8, (1 + DAP_VERSION_STRING_LEN)*8).eq(DAP_VERSION_STRING),
+                              self.txLen.eq(self.txLen + 1 + DAP_VERSION_STRING_LEN)  ]
             with m.Case(0xF0): # Get information about the Capabilities (BYTE) of the Debug Unit
-                m.d.sync+=[self.txLen.eq(3), self.txBlock[8:24].eq(Cat(C(1,8),C(DAP_CAPABILITIES,8)))]
-            with m.Case(0xF1): # Get the Test Domain Timer parameter information
-                m.d.sync+=[self.txLen.eq(6), self.txBlock[8:56].eq(Cat(C(8,8),C(DAP_TD_TIMER_FREQ,32)))]
+                m.d.sync+=[self.txBlock.word_select(self.txLen, 8).eq(1),
+                           self.txBlock.word_select(self.txLen + 1, 8).eq(DAP_CAPABILITIES),
+                           self.txLen.eq(self.txLen + 2)]
+            with m.Case(0xF1): # Get information about the Test Domain Timer Frequency (WORD)
+                m.d.sync += [ self.txBlock.word_select(self.txLen,8).eq(4),
+                           self.txBlock.bit_select((self.txLen+1)*8, 32).eq(DAP_TD_TIMER_FREQ),
+                           self.txLen.eq(self.txLen + 5) ]
             with m.Case(0xFD): # Get the SWO Trace Buffer Size (WORD)
-                m.d.sync+=[self.txLen.eq(6), self.txBlock[8:48].eq(Cat(C(4,8),C(SWO_BUFFER_SIZE,32)))]
+                m.d.sync += [ self.txBlock.word_select(self.txLen,8).eq(4),
+                           self.txBlock.bit_select((self.txLen+1)*8, 32).eq(SWO_BUFFER_SIZE),
+                           self.txLen.eq(self.txLen + 5) ]
             with m.Case(0xFE): # Get the maximum Packet Count (BYTE)
-                m.d.sync+=[self.txLen.eq(6), self.txBlock[8:24].eq(Cat(C(1,8),C(DAP_MAX_PACKET_COUNT,8)))]
-            with m.Case(0xFF): # Get the maximum Packet Size (SHORT).
+                m.d.sync+=[self.txBlock.word_select(self.txLen, 8).eq(1),
+                           self.txBlock.word_select(self.txLen+1, 8).eq(DAP_MAX_PACKET_COUNT),
+                           self.txLen.eq(self.txLen + 2)]
+            with m.Case(0xFF): # Get information about the Max Packet Size (SHORT)
                 with m.If(self.isV2):
-                    m.d.sync+=[self.txLen.eq(6), self.txBlock[8:32].eq(Cat(C(2,8),C(DAP_V2_MAX_PACKET_SIZE,16)))]
+                    m.d.sync += [ self.txBlock.word_select(self.txLen,8).eq(2),
+                               self.txBlock.bit_select((self.txLen+1)*8, 16).eq(DAP_V2_MAX_PACKET_SIZE),
+                               self.txLen.eq(self.txLen + 3) ]
                 with m.Else():
-                    m.d.sync+=[self.txLen.eq(6), self.txBlock[8:32].eq(Cat(C(2,8),C(DAP_V1_MAX_PACKET_SIZE,16)))]
+                    m.d.sync += [ self.txBlock.word_select(self.txLen,8).eq(2),
+                               self.txBlock.bit_select((self.txLen+1)*8, 16).eq(DAP_V1_MAX_PACKET_SIZE),
+                               self.txLen.eq(self.txLen + 3) ]
             with m.Default():
                 m.next = 'Error'
     # ----------------------------------------------------------------------------------
     def RESP_Not_Implemented(self, m):
-        m.d.sync += self.txBlock[8:16].eq(C(0xff,8))
-        m.next = 'RESPOND'
+        # Return 0xFF as status for unimplemented commands
+        m.d.sync += [
+            self.txBlock.word_select(self.txLen, 8).eq(0xFF),
+            self.txLen.eq(self.txLen + 1)
+        ]
+        m.next = 'COMPLETE_COMMAND'
     # ----------------------------------------------------------------------------------
     def RESP_HostStatus(self, m):
         # <b:0x01> <b:type> <b:status>
         # Set LEDs for condition of debugger
-        m.next = 'RESPOND'
+        m.next = 'COMPLETE_COMMAND'
 
         with m.Switch(self.rxBlock.word_select(1,8)):
             with m.Case(0x00): # Connect LED
-                m.d.sync+=self.connected.eq(self.rxBlock.word_select(2,8)==C(1,8))
+                m.d.sync += [
+                    self.connected.eq(self.rxBlock.word_select(2,8) == 1),
+                    self.txBlock.word_select(self.txLen, 8).eq(0),
+                    self.txLen.eq(self.txLen + 1)
+                ]
             with m.Case(0x01): # Running LED
-                m.d.sync+=self.running.eq(self.rxBlock.word_select(2,8)==C(1,8))
+                m.d.sync += [
+                    self.running.eq(self.rxBlock.word_select(2,8) == 1),
+                    self.txBlock.word_select(self.txLen, 8).eq(0),
+                    self.txLen.eq(self.txLen + 1)
+                ]
             with m.Default():
                 m.next = 'Error'
     # ----------------------------------------------------------------------------------
@@ -377,10 +402,10 @@ class CMSIS_DAP(Elaboratable):
             with m.If ((((self.rxBlock.word_select(1,8))==0) & (DAP_CONNECT_DEFAULT==1)) |
                        ((self.rxBlock.word_select(1,8))==1)):
                 m.d.sync += [
-                    self.txBlock.word_select(0,16).eq(Cat(self.rxBlock.word_select(0,8),C(1,8))),
+                    self.txBlock.word_select(self.txLen, 8).eq(C(1, 8)),
+                    self.txLen.eq(self.txLen + 1),
                     self.dbgif.command.eq(CMD_SET_SWD),
                     self.isJTAG.eq(0),
-                    self.txLen.eq(2),
                     self.dbgif.go.eq(1)
                     ]
                 m.next = 'DAP_Wait_Connect_Done'
@@ -389,10 +414,10 @@ class CMSIS_DAP(Elaboratable):
             with m.If ((((self.rxBlock.word_select(1,8))==0) & (DAP_CONNECT_DEFAULT==2)) |
                        ((self.rxBlock.word_select(1,8))==2)):
                 m.d.sync += [
-                    self.txBlock.word_select(0,16).eq(Cat(self.rxBlock.word_select(0,8),C(2,8))),
+                    self.txBlock.word_select(self.txLen, 8).eq(C(2, 8)),
+                    self.txLen.eq(self.txLen + 1),
                     self.dbgif.command.eq(CMD_SET_JTAG),
                     self.isJTAG.eq(1),
-                    self.txLen.eq(2),
                     self.dbgif.go.eq(1)
                     ]
                 m.next = 'DAP_Wait_Connect_Done'
@@ -402,7 +427,7 @@ class CMSIS_DAP(Elaboratable):
         with m.If((self.dbgif.go==1) & (self.dbg_done==0)):
             m.d.sync+=self.dbgif.go.eq(0)
         with m.If((self.dbgif.go==0) & (self.dbg_done==1)):
-            m.next='RESPOND'
+            m.next='COMPLETE_COMMAND'
     # ----------------------------------------------------------------------------------
     # ----------------------------------------------------------------------------------
     def RESP_Wait_Done(self, m):
@@ -410,8 +435,11 @@ class CMSIS_DAP(Elaboratable):
         with m.If((self.dbgif.go==1) & (self.dbg_done==0)):
             m.d.sync+=self.dbgif.go.eq(0)
         with m.If((self.dbgif.go==0) & (self.dbg_done==1)):
-            m.d.sync += self.txBlock.bit_select(8,8).eq(Mux(self.dbgif.perr,0xff,0))
-            m.next='RESPOND'
+            m.d.sync += [
+                self.txBlock.word_select(self.txLen, 8).eq(Mux(self.dbgif.perr,0xff,0)),
+                self.txLen.eq(self.txLen + 1)
+            ]
+            m.next='COMPLETE_COMMAND'
     # ----------------------------------------------------------------------------------
     def RESP_Disconnect(self, m):
         # <b:0x03>
@@ -420,8 +448,10 @@ class CMSIS_DAP(Elaboratable):
             self.running.eq(0),
             self.connected.eq(0),
             self.isJTAG.eq(1),
+            self.txBlock.word_select(self.txLen, 8).eq(0),
+            self.txLen.eq(self.txLen + 1)
         ]
-        m.next = 'RESPOND'
+        m.next = 'COMPLETE_COMMAND'
     # ----------------------------------------------------------------------------------
     def RESP_WriteABORT(self, m):
         # <b:0x08> <b:DapIndex> <w:AbortCode>
@@ -452,8 +482,9 @@ class CMSIS_DAP(Elaboratable):
         # <b:0x0A>
         # Reset the target
         m.d.sync += [
-            self.txBlock.bit_select(8,16).eq(C(0,16)),
-            self.txLen.eq(3),
+            self.txBlock.word_select(self.txLen, 8).eq(0),
+            self.txBlock.word_select(self.txLen+1, 8).eq(0),
+            self.txLen.eq(self.txLen + 2),
             self.dbgif.command.eq( CMD_RESET ),
             self.dbgif.go.eq(1)
         ]
@@ -475,8 +506,11 @@ class CMSIS_DAP(Elaboratable):
         with m.If((self.dbgif.go==1) & (self.dbg_done==0)):
             m.d.sync+=self.dbgif.go.eq(0)
         with m.If((self.dbgif.go==0) & (self.dbg_done==1)):
-            m.d.sync+=self.txBlock.word_select(1,8).eq(self.dbgif.pinsout)
-            m.next='RESPOND'
+            m.d.sync+=[
+                self.txBlock.word_select(self.txLen, 8).eq(self.dbgif.pinsout),
+                self.txLen.eq(self.txLen + 1)
+            ]
+            m.next='COMPLETE_COMMAND'
 
     # ----------------------------------------------------------------------------------
     def RESP_SWJ_Clock(self, m):
@@ -495,7 +529,7 @@ class CMSIS_DAP(Elaboratable):
         # Generate SWJ Sequence data
         m.d.sync += [
             # Number of bits to be transferred
-            self.transferSCount.eq(Mux(self.rxBlock.bit_select(8,8),Cat(self.rxBlock.bit_select(8,8),C(0,8)),C(256,16))),
+            self.transferSCount.eq(Mux(self.rxBlock.word_select(1,8),Cat(self.rxBlock.word_select(1,8),C(0,8)),C(256,16))),
             self.swj_txb.eq(0),
 
             # Setup to have control over swdo, swclk and swwr (set for output), with clocks of 1 clock cycle
@@ -554,7 +588,7 @@ class CMSIS_DAP(Elaboratable):
                     with m.If(self.transferSCount!=0):
                         m.d.sync += self.swj_txb.eq(Mux(self.swjbcount,1,0))
                     with m.Else():
-                        m.next = 'DAP_Wait_Done'
+                        m.next = 'COMPLETE_COMMAND'
 
     # ----------------------------------------------------------------------------------
     # ----------------------------------------------------------------------------------
@@ -562,7 +596,7 @@ class CMSIS_DAP(Elaboratable):
         # <0x13> <ConfigByte>
         # Setup configuration for SWD
         m.d.sync += [
-            self.dbgif.dwrite.eq( self.rxBlock.bit_select(8,8) ),
+            self.dbgif.dwrite.eq( self.rxBlock.word_select(1,8) ),
             self.dbgif.command.eq( CMD_SET_SWD_CFG ),
             self.dbgif.go.eq(1)
             ]
@@ -581,12 +615,15 @@ class CMSIS_DAP(Elaboratable):
         # Mode 2 (WinUSB streaming) requires separate endpoint which we don't implement
         with m.If((transport == SWO_TRANSPORT_NONE) | (transport == SWO_TRANSPORT_DATA)):
             m.d.sync += [
-                self.swoTransport.eq(transport),
-                self.txBlock.bit_select(8,8).eq(C(0,8)),  # Status OK
+                self.txBlock.word_select(self.txLen, 8).eq(0),  # Status OK
+                self.txLen.eq(self.txLen + 1)
             ]
         with m.Else():
             # Unsupported transport mode
-            m.d.sync += self.txBlock.bit_select(8,8).eq(C(0xff,8))  # Error
+            m.d.sync += [
+                self.txBlock.word_select(self.txLen, 8).eq(0xff),
+                self.txLen.eq(self.txLen + 1)
+            ]
 
         m.next = 'RESPOND'
     # ----------------------------------------------------------------------------------
@@ -599,7 +636,8 @@ class CMSIS_DAP(Elaboratable):
         with m.If((mode == SWO_MODE_OFF) | (mode == SWO_MODE_UART) | (mode == SWO_MODE_MANCHESTER)):
             m.d.sync += [
                 self.swoMode.eq(mode),
-                self.txBlock.bit_select(8,8).eq(C(0,8)),  # Status OK
+                self.txBlock.word_select(self.txLen, 8).eq(0),  # Status OK
+                self.txLen.eq(self.txLen + 1)
             ]
             # Update the output mode signal for the trace core
             # Map CMSIS-DAP SWO modes to trace core input formats:
@@ -615,7 +653,10 @@ class CMSIS_DAP(Elaboratable):
             m.d.comb += self.swo_mode_strobe.eq(1)
         with m.Else():
             # Unsupported mode
-            m.d.sync += self.txBlock.bit_select(8,8).eq(C(0xff,8))  # Error
+            m.d.sync += [
+                self.txBlock.word_select(self.txLen, 8).eq(0xff),
+                self.txLen.eq(self.txLen + 1)
+            ]
 
         m.next = 'RESPOND'
     # ----------------------------------------------------------------------------------
@@ -630,8 +671,8 @@ class CMSIS_DAP(Elaboratable):
             self.swoBaudrate.eq(requested_baudrate),
             self.swo_baudrate_out.eq(requested_baudrate),
             # Return the baudrate we configured (same as requested)
-            self.txBlock.bit_select(8,32).eq(requested_baudrate),
-            self.txLen.eq(5),  # Command + 4 bytes baudrate
+            self.txBlock.bit_select(self.txLen*8, 32).eq(requested_baudrate),
+            self.txLen.eq(self.txLen + 4),
         ]
         m.d.comb += self.swo_baudrate_strobe.eq(1)
 
@@ -647,7 +688,8 @@ class CMSIS_DAP(Elaboratable):
             # Stop capture
             m.d.sync += [
                 self.swoActive.eq(0),
-                self.txBlock.bit_select(8,8).eq(C(0,8)),  # Status OK
+                self.txBlock.word_select(self.txLen, 8).eq(0),  # Status OK
+                self.txLen.eq(self.txLen + 1)
             ]
         with m.Elif(control == 1):
             # Start capture - only if mode is configured
@@ -655,14 +697,21 @@ class CMSIS_DAP(Elaboratable):
                 m.d.sync += [
                     self.swoActive.eq(1),
                     self.swoOverrun.eq(0),  # Clear overrun on start
-                    self.txBlock.bit_select(8,8).eq(C(0,8)),  # Status OK
+                    self.txBlock.word_select(self.txLen, 8).eq(0),  # Status OK
+                    self.txLen.eq(self.txLen + 1)
                 ]
             with m.Else():
                 # Can't start if mode is off
-                m.d.sync += self.txBlock.bit_select(8,8).eq(C(0xff,8))  # Error
+                m.d.sync += [
+                    self.txBlock.word_select(self.txLen, 8).eq(0xff),
+                    self.txLen.eq(self.txLen + 1)
+                ]
         with m.Else():
             # Invalid control value
-            m.d.sync += self.txBlock.bit_select(8,8).eq(C(0xff,8))  # Error
+            m.d.sync += [
+                self.txBlock.word_select(self.txLen, 8).eq(0xff),
+                self.txLen.eq(self.txLen + 1)
+            ]
 
         m.next = 'RESPOND'
     # ----------------------------------------------------------------------------------
@@ -685,14 +734,14 @@ class CMSIS_DAP(Elaboratable):
         ))
 
         m.d.sync += [
-            self.txBlock.bit_select(8,8).eq(status),
+            self.txBlock.word_select(self.txLen, 8).eq(status),
             # Trace count - we report 0 since actual data goes via trace endpoint
             # In a full implementation, this would report bytes available in buffer
-            self.txBlock.bit_select(16,32).eq(C(0,32)),
-            self.txLen.eq(6),  # Command + status + 4 bytes count
+            self.txBlock.bit_select((self.txLen+1)*8, 32).eq(0),
+            self.txLen.eq(self.txLen + 5),
         ]
 
-        m.next = 'RESPOND'
+        m.next = 'COMPLETE_COMMAND'
     # ----------------------------------------------------------------------------------
     def RESP_SWO_ExtendedStatus(self, m):
         # <b:0x1E> <b:Request>
@@ -712,36 +761,34 @@ class CMSIS_DAP(Elaboratable):
             self.swoOverrun,          # Bit 7: Buffer overrun
         ))
 
-        # Response format depends on request bits
-        # We always include status, then optionally count and timestamp
-        m.d.sync += self.txLen.eq(2)  # Minimum: command + status
-
         # Always include status
-        m.d.sync += self.txBlock.bit_select(8,8).eq(status)
+        m.d.sync += [
+            self.txBlock.word_select(self.txLen, 8).eq(status),
+            self.txLen.eq(self.txLen + 1)
+        ]
 
         # If trace count requested (bit 1)
         with m.If(request.bit_select(1,1)):
             m.d.sync += [
-                self.txBlock.bit_select(16,32).eq(C(0,32)),  # Trace count = 0
-                self.txLen.eq(6),
+                self.txBlock.bit_select(self.txLen*8, 32).eq(0),  # Trace count = 0
+                self.txLen.eq(self.txLen + 4),
             ]
 
         # If timestamp requested (bit 2) - add after count
         with m.If(request.bit_select(2,1)):
-            with m.If(request.bit_select(1,1)):
-                # Both count and timestamp
-                m.d.sync += [
-                    self.txBlock.bit_select(48,32).eq(C(0,32)),  # Timestamp = 0
-                    self.txLen.eq(10),
-                ]
-            with m.Else():
-                # Just timestamp (no count)
-                m.d.sync += [
-                    self.txBlock.bit_select(16,32).eq(C(0,32)),  # Timestamp = 0
-                    self.txLen.eq(6),
-                ]
+            m.d.sync += [
+                self.txBlock.bit_select(self.txLen*8, 32).eq(0),  # Timestamp = 0
+                self.txLen.eq(self.txLen + 4),
+            ]
 
-        m.next = 'RESPOND'
+        # If both requested (bit 0 and 1) - add 0 for now as dummy
+        with m.If(request.bit_select(0,2) == 3):
+            m.d.sync += [
+                self.txBlock.bit_select((self.txLen+1)*8, 16).eq(0),
+                self.txLen.eq(self.txLen + 3),
+            ]
+
+        m.next = 'COMPLETE_COMMAND'
     # ----------------------------------------------------------------------------------
     def RESP_SWO_Data(self, m):
         # <b:0x1C> <s:Count>
@@ -763,13 +810,13 @@ class CMSIS_DAP(Elaboratable):
         ))
 
         m.d.sync += [
-            self.txBlock.bit_select(8,8).eq(status),
+            self.txBlock.word_select(self.txLen, 8).eq(status),
             # Return 0 bytes of trace data (actual data goes via trace endpoint)
-            self.txBlock.bit_select(16,16).eq(C(0,16)),
-            self.txLen.eq(4),  # Command + status + 2 bytes count
+            self.txBlock.bit_select((self.txLen+1)*8, 16).eq(0),
+            self.txLen.eq(self.txLen + 3),
         ]
 
-        m.next = 'RESPOND'
+        m.next = 'COMPLETE_COMMAND'
     # ----------------------------------------------------------------------------------
     # ----------------------------------------------------------------------------------
     # Atomic Commands (DAP_ExecuteCommands and DAP_QueueCommands)
@@ -807,14 +854,25 @@ class CMSIS_DAP(Elaboratable):
                 self.respWrPtr.eq(0),
                 self.respRdPtr.eq(0),
                 self.queuePackets.eq(0),
+                self.execState.eq(40),  # Wait for queueWrPtr to take effect
             ]
+        with m.Else():
+            m.d.sync += self.execState.eq(0)
 
-        m.d.sync += [
-            self.execNumCmd.eq(self.rxBlock.word_select(1,8)),
-            self.execCmdCount.eq(0),
-            self.execState.eq(0),
-        ]
-        m.next = 'DAP_QueueCommands_STORE'
+        # Explicitly read NumCmd from stream
+        m.d.sync += self.busy.eq(0)
+        with m.If(self.streamOut.valid & self.streamOut.ready):
+            m.d.sync += [
+                self.execNumCmd.eq(self.streamOut.payload),
+                self.execCmdCount.eq(0),
+                # Initialize response with <0x7E> <0x00> (OK)
+                self.txBlock.word_select(0, 8).eq(DAP_QueueCommands),
+                self.txBlock.word_select(1, 8).eq(0),
+                self.txLen.eq(2),
+                self.execState.eq(0),
+                self.busy.eq(1) # Stop stream to prevent overrun in State 0
+            ]
+            m.next = 'DAP_QueueCommands_STORE'
 
     def RESP_QueueCommands_Store(self, m):
         # Store incoming command data into the queue RAM
@@ -824,22 +882,35 @@ class CMSIS_DAP(Elaboratable):
         # 2: Packet complete, return to IDLE
 
         with m.Switch(self.execState):
+            # Wait for queueWrPtr initialization (first queue packet only)
+            with m.Case(40):
+                # queueWrPtr is now stable at 0, proceed to store NumCmd
+                m.d.sync += [
+                    self.execState.eq(0),
+                    self.busy.eq(0), # Ensure we can receive data
+                ]
+
             # Store the NumCmd at the start of this packet's data in queue
             with m.Case(0):
                 m.d.sync += [
                     self.queueram.adr.eq(self.queueWrPtr),
                     self.queueram.dat_w.eq(self.execNumCmd),
                     self.queueram.we.eq(1),
+                    self.queueWrPtr.eq(self.queueWrPtr + 1),  # Increment after storing NumCmd
                     self.execState.eq(1),
+                    self.busy.eq(0), # Ensure we can receive data
                 ]
 
             # Store command bytes from stream
             with m.Case(1):
-                m.d.sync += self.queueram.we.eq(0)
+                m.d.sync += [
+                    self.queueram.we.eq(0),
+                    self.busy.eq(0),
+                ]
 
                 with m.If(self.streamOut.valid & self.streamOut.ready):
                     m.d.sync += [
-                        self.queueram.adr.eq(self.queueWrPtr + 1),
+                        self.queueram.adr.eq(self.queueWrPtr),
                         self.queueram.dat_w.eq(self.streamOut.payload),
                         self.queueram.we.eq(1),
                         self.queueWrPtr.eq(self.queueWrPtr + 1),
@@ -863,10 +934,10 @@ class CMSIS_DAP(Elaboratable):
                     with m.Else():
                         m.d.sync += self.busy.eq(0)
 
-            # Packet stored, return to IDLE to wait for next packet
+            # Packet stored, return to COMPLETE_COMMAND to send acknowledgement
             with m.Case(2):
                 m.d.sync += self.queueram.we.eq(0)
-                m.next = 'IDLE'
+                m.next = 'COMPLETE_COMMAND'
 
     def RESP_ExecuteQueuedCommands_Setup(self, m):
         # Called when a non-queue command is received while queue is active
@@ -877,6 +948,7 @@ class CMSIS_DAP(Elaboratable):
             self.execFromQueue.eq(1),
             self.respWrPtr.eq(0),
             self.respRdPtr.eq(0),
+            self.queueRdPtr.eq(0),  # Reset queue read pointer to start from beginning
             # Save the current command that triggered execution
             self.savedRxBlock.eq(self.rxBlock),
             self.savedRxLen.eq(self.rxLen),
@@ -900,24 +972,29 @@ class CMSIS_DAP(Elaboratable):
         # 10: Execute the triggering command
 
         with m.Switch(self.execState):
-            # Read NumCmd for current packet
+            # Read NumCmd for current packet - set address
             with m.Case(0):
+                m.d.sync += self.respram.we.eq(0)
                 with m.If(self.queuePackets > 0):
                     m.d.sync += [
                         self.queueram.adr.eq(self.queueRdPtr),
-                        self.execState.eq(1),
+                        self.execState.eq(20),  # Wait for RAM read
                     ]
                 with m.Else():
                     # No more queued packets, send responses then execute trigger command
-                    m.d.sync += self.execState.eq(8)
+                    m.d.sync += self.execState.eq(10)
 
-            # Wait for RAM read
+            # Wait for RAM read of NumCmd
+            with m.Case(20):
+                m.d.sync += self.execState.eq(1)
+
+            # Now read NumCmd from dat_r (data is ready)
             with m.Case(1):
                 m.d.sync += [
                     self.execNumCmd.eq(self.queueram.dat_r),
                     self.execCmdCount.eq(0),
                     self.queueRdPtr.eq(self.queueRdPtr + 1),
-                    # Store response packet header (0x7F, NumCmd placeholder)
+                    # Initialize response packet in RAM
                     self.respPktStart.eq(self.respWrPtr),
                     self.respram.adr.eq(self.respWrPtr),
                     self.respram.dat_w.eq(DAP_ExecuteCommands),
@@ -925,28 +1002,30 @@ class CMSIS_DAP(Elaboratable):
                     self.execState.eq(2),
                 ]
 
-            # Store NumCmd placeholder in response
+            # Store NumCmd placeholder
             with m.Case(2):
                 m.d.sync += [
                     self.respram.adr.eq(self.respWrPtr + 1),
-                    self.respram.dat_w.eq(0),  # Placeholder, updated later
+                    self.respram.dat_w.eq(0),
                     self.respram.we.eq(1),
                     self.respWrPtr.eq(self.respWrPtr + 2),
                     self.respPktCmdCnt.eq(0),
                     self.execState.eq(3),
                 ]
 
-            # Read command byte from queue
+            # Read command from queue
             with m.Case(3):
-                m.d.sync += self.respram.we.eq(0)
+                m.d.sync += [
+                    self.respram.we.eq(0),
+                    self.txedLen.eq(0), # Initialize for later copying
+                ]
                 with m.If(self.execCmdCount < self.execNumCmd):
                     m.d.sync += [
                         self.queueram.adr.eq(self.queueRdPtr),
-                        self.execState.eq(4),
+                        self.execState.eq(32), # Wait for RAM read
                     ]
                 with m.Else():
-                    # All commands in this packet done
-                    # Update the NumCmd in response packet
+                    # Update NumCmd in response packet
                     m.d.sync += [
                         self.respram.adr.eq(self.respPktStart + 1),
                         self.respram.dat_w.eq(self.respPktCmdCnt),
@@ -955,58 +1034,142 @@ class CMSIS_DAP(Elaboratable):
                         self.execState.eq(0),
                     ]
 
-            # Wait for RAM read, then dispatch command
+            # Wait for RAM read (Command Byte)
+            with m.Case(32):
+                m.d.sync += self.execState.eq(4)
+
+            # Wait for RAM read, then determine arguments
             with m.Case(4):
-                # Command byte is now available in queueram.dat_r
-                # For simplicity, we handle only simple commands that don't need
-                # additional stream data. Complex commands would need more states.
                 m.d.sync += [
-                    self.rxBlock.word_select(0,8).eq(self.queueram.dat_r),
+                    self.rxBlock.word_select(0, 8).eq(self.queueram.dat_r),
                     self.queueRdPtr.eq(self.queueRdPtr + 1),
-                    self.execCmdCount.eq(self.execCmdCount + 1),
+                    self.rxedLen.eq(1),
                     self.execState.eq(5),
                 ]
 
-            # This is a simplified implementation - for full support we'd need
-            # to handle each command type's parameter requirements
+            # Determine arguments (same logic as ExecuteCommands)
             with m.Case(5):
-                # For now, just store the command echo as response
-                # A full implementation would execute the command and capture response
+                m.d.sync += self.respram.we.eq(0)
+                # Parse NumArgs based on command
+                with m.Switch(self.rxBlock.word_select(0, 8)):
+                     with m.Case(DAP_Disconnect, DAP_ResetTarget, DAP_SWO_Status, DAP_TransferAbort):
+                         m.d.sync += [ self.rxLen.eq(1), self.execState.eq(7) ]
+                     with m.Case(DAP_Info, DAP_Connect, DAP_SWD_Configure, DAP_SWO_Transport,
+                                 DAP_SWO_Mode, DAP_SWO_Control, DAP_SWO_ExtendedStatus):
+                         m.d.sync += [ self.rxLen.eq(2), self.execState.eq(6) ]
+                     with m.Case(DAP_HostStatus, DAP_SWO_Data, DAP_Delay):
+                         m.d.sync += [ self.rxLen.eq(3), self.execState.eq(6) ]
+                     with m.Case(DAP_SWO_Baudrate, DAP_SWJ_Clock):
+                         m.d.sync += [ self.rxLen.eq(5), self.execState.eq(6) ]
+                     with m.Case(DAP_WriteABORT, DAP_TransferConfigure):
+                         m.d.sync += [ self.rxLen.eq(6), self.execState.eq(6) ]
+                     with m.Case(DAP_SWJ_Pins):
+                         m.d.sync += [ self.rxLen.eq(7), self.execState.eq(6) ]
+                     with m.Default():
+                         # Error: unsupported command in queue. Just skip it.
+                         m.d.sync += self.execState.eq(3)
+
+            # Collect arguments from RAM
+            with m.Case(6):
+                with m.If(self.rxedLen < self.rxLen):
+                    m.d.sync += [
+                        self.queueram.adr.eq(self.queueRdPtr),
+                        self.rxedLen.eq(self.rxedLen + 1), # Will be correct after read
+                        self.execState.eq(33) # Wait for RAM read
+                    ]
+                with m.Else():
+                    m.d.sync += self.execState.eq(7)
+
+            # Wait for RAM read (Argument Byte)
+            with m.Case(33):
+                m.d.sync += self.execState.eq(30)
+
+            # State 30: Wait for RAM read of argument
+            with m.Case(30):
                 m.d.sync += [
-                    self.respram.adr.eq(self.respWrPtr),
-                    self.respram.dat_w.eq(self.rxBlock.word_select(0,8)),
-                    self.respram.we.eq(1),
-                    self.respWrPtr.eq(self.respWrPtr + 1),
-                    self.respPktCmdCnt.eq(self.respPktCmdCnt + 1),
-                    self.execState.eq(3),
+                    self.rxBlock.word_select((self.rxedLen - 1).as_unsigned(), 8).eq(self.queueram.dat_r),
+                    self.queueRdPtr.eq(self.queueRdPtr + 1),
+                    self.execState.eq(6)
                 ]
 
-            # All queued packets processed, now send responses
+            # Execute command - setup phase
+            with m.Case(7):
+                m.d.sync += [
+                    self.dispatcher_return.eq(2),
+                    self.execFromQueue.eq(1),
+                    # Echo command byte to txBlock for common handler behavior
+                    self.txBlock.word_select(0, 8).eq(self.rxBlock.word_select(0, 8)),
+                    self.txLen.eq(1),
+                    self.execState.eq(8)
+                ]
+
+            # Execute command - dispatch phase (txLen is now updated)
             with m.Case(8):
+                m.next = 'Dispatch'
+
+            # Returning from COMPLETE_COMMAND for Queued
+            with m.Case(31):
+                # Copy txBlock [0..txLen] to respram
+                with m.If(self.txedLen < self.txLen):
+                    m.d.sync += [
+                        self.respram.adr.eq(self.respWrPtr),
+                        self.respram.dat_w.eq(self.txBlock.word_select(self.txedLen, 8)),
+                        self.respram.we.eq(1),
+                        self.respWrPtr.eq(self.respWrPtr + 1),
+                        self.txedLen.eq(self.txedLen + 1)
+                    ]
+                with m.Else():
+                    m.d.sync += [
+                        self.respram.we.eq(0),
+                        self.respPktCmdCnt.eq(self.respPktCmdCnt + 1),
+                        self.execCmdCount.eq(self.execCmdCount + 1),
+                        self.execState.eq(3)
+                    ]
+
+            # All processed, send responses
+            with m.Case(10):
                 m.d.sync += [
                     self.respram.we.eq(0),
+                    self.respram.adr.eq(0),
                     self.respRdPtr.eq(0),
-                    self.execState.eq(9),
+                    self.execState.eq(11)
                 ]
 
-            # Send response packets
-            with m.Case(9):
+            # Wait for first RAM read (adr=0 set in case 10)
+            with m.Case(11):
+                # dat_r now contains mem[0], prefetch address 1
+                m.d.sync += [
+                    self.respram.adr.eq(1),
+                    self.execState.eq(12)
+                ]
+
+            # Transmit response bytes
+            with m.Case(12):
                 with m.If(self.respRdPtr < self.respWrPtr):
-                    m.d.sync += self.respram.adr.eq(self.respRdPtr)
-                    with m.If(self.streamIn.ready):
+                    # dat_r contains mem[respRdPtr] (prefetched last cycle)
+                    m.d.sync += [
+                        self.streamIn.payload.eq(self.respram.dat_r),
+                        self.streamIn.valid.eq(1),
+                        self.streamIn.last.eq(self.isV2 & (self.respRdPtr == self.respWrPtr - 1)),
+                    ]
+                    
+                    with m.If(self.streamIn.ready & self.streamIn.valid):
                         m.d.sync += [
-                            self.streamIn.payload.eq(self.respram.dat_r),
-                            self.streamIn.valid.eq(1),
                             self.respRdPtr.eq(self.respRdPtr + 1),
+                            # Prefetch next byte
+                            self.respram.adr.eq(self.respRdPtr + 2),
+                            self.streamIn.valid.eq(0)
                         ]
                 with m.Else():
-                    # All responses sent, now execute the triggering command
+                    # All done, restore saved state and execute trigger command
                     m.d.sync += [
+                        self.streamIn.valid.eq(0),
                         self.rxBlock.eq(self.savedRxBlock),
                         self.rxLen.eq(self.savedRxLen),
                         self.rxedLen.eq(self.savedRxedLen),
                         self.queueActive.eq(0),
                         self.execFromQueue.eq(0),
+                        self.dispatcher_return.eq(0)
                     ]
                     m.next = 'Dispatch'
 
@@ -1025,212 +1188,77 @@ class CMSIS_DAP(Elaboratable):
         # 4: Move to next command or finish
 
         with m.Switch(self.execState):
-            # Get command byte from stream
+            # Check for more commands
             with m.Case(0):
                 with m.If(self.execCmdCount >= self.execNumCmd):
-                    # All commands executed, update NumCmd and send response
-                    m.d.sync += self.txBlock.word_select(1,8).eq(self.execCmdCount)
-                    m.next = 'RESPOND'
+                    m.d.sync += [
+                        self.txBlock.word_select(1, 8).eq(self.execCmdCount),
+                        self.dispatcher_return.eq(0)
+                    ]
+                    m.next = 'COMPLETE_COMMAND'
                 with m.Elif(self.streamOut.valid & self.streamOut.ready):
                     m.d.sync += [
-                        self.rxBlock.word_select(0,8).eq(self.streamOut.payload),
+                        self.rxBlock.word_select(0, 8).eq(self.streamOut.payload),
                         self.rxedLen.eq(1),
-                        self.execState.eq(1),
+                        self.execState.eq(1)
                     ]
                 with m.Else():
                     with m.If(~self.streamOut.valid):
-                        # Stream ended, finish with what we have
                         m.d.sync += self.txBlock.word_select(1,8).eq(self.execCmdCount)
-                        m.next = 'RESPOND'
+                        m.next = 'COMPLETE_COMMAND'
                     with m.Else():
                         m.d.sync += self.busy.eq(0)
 
-            # Determine how many parameter bytes this command needs
+            # Determine arguments
             with m.Case(1):
-                # Set rxLen based on command type
-                with m.Switch(self.rxBlock.word_select(0,8)):
-                    with m.Case(DAP_Disconnect, DAP_ResetTarget, DAP_SWO_Status, DAP_TransferAbort):
-                        m.d.sync += [
-                            self.rxLen.eq(1),
-                            self.execState.eq(3),
-                        ]
-                    with m.Case(DAP_Info, DAP_Connect, DAP_SWD_Configure, DAP_SWO_Transport,
-                                DAP_SWO_Mode, DAP_SWO_Control, DAP_SWO_ExtendedStatus):
-                        m.d.sync += [
-                            self.rxLen.eq(2),
-                            self.execState.eq(2),
-                        ]
-                    with m.Case(DAP_HostStatus, DAP_SWO_Data, DAP_Delay):
-                        m.d.sync += [
-                            self.rxLen.eq(3),
-                            self.execState.eq(2),
-                        ]
-                    with m.Case(DAP_SWO_Baudrate, DAP_SWJ_Clock):
-                        m.d.sync += [
-                            self.rxLen.eq(5),
-                            self.execState.eq(2),
-                        ]
-                    with m.Case(DAP_WriteABORT, DAP_TransferConfigure):
-                        m.d.sync += [
-                            self.rxLen.eq(6),
-                            self.execState.eq(2),
-                        ]
-                    with m.Case(DAP_SWJ_Pins):
-                        m.d.sync += [
-                            self.rxLen.eq(7),
-                            self.execState.eq(2),
-                        ]
-                    with m.Default():
-                        # Unknown/unsupported command in atomic batch - return 0xFF for this command
-                        m.d.sync += [
-                            self.txBlock.word_select(self.txLen,8).eq(self.rxBlock.word_select(0,8)),
-                            self.txLen.eq(self.txLen + 1),
-                        ]
-                        m.d.sync += [
-                            self.txBlock.word_select(self.txLen + 1,8).eq(C(0xFF,8)),
-                            self.txLen.eq(self.txLen + 2),
-                            self.execCmdCount.eq(self.execCmdCount + 1),
-                            self.execState.eq(0),
-                        ]
+                # Parse NumArgs based on command
+                with m.Switch(self.rxBlock.word_select(0, 8)):
+                     with m.Case(DAP_Disconnect, DAP_ResetTarget, DAP_SWO_Status, DAP_TransferAbort):
+                         m.d.sync += [ self.rxLen.eq(1), self.execState.eq(3) ]
+                     with m.Case(DAP_Info, DAP_Connect, DAP_SWD_Configure, DAP_SWO_Transport,
+                                 DAP_SWO_Mode, DAP_SWO_Control, DAP_SWO_ExtendedStatus):
+                         m.d.sync += [ self.rxLen.eq(2), self.execState.eq(2) ]
+                     with m.Case(DAP_HostStatus, DAP_SWO_Data, DAP_Delay):
+                         m.d.sync += [ self.rxLen.eq(3), self.execState.eq(2) ]
+                     with m.Case(DAP_SWO_Baudrate, DAP_SWJ_Clock):
+                         m.d.sync += [ self.rxLen.eq(5), self.execState.eq(2) ]
+                     with m.Case(DAP_WriteABORT, DAP_TransferConfigure):
+                         m.d.sync += [ self.rxLen.eq(6), self.execState.eq(2) ]
+                     with m.Case(DAP_SWJ_Pins):
+                         m.d.sync += [ self.rxLen.eq(7), self.execState.eq(2) ]
+                     with m.Default():
+                         # Error: unsupported command. Return 0xFF.
+                         m.d.sync += [
+                             self.txBlock.word_select(self.txLen, 8).eq(self.rxBlock.word_select(0, 8)),
+                             self.txBlock.word_select(self.txLen+1, 8).eq(0xFF),
+                             self.txLen.eq(self.txLen + 2),
+                             self.execCmdCount.eq(self.execCmdCount + 1),
+                             self.execState.eq(0)
+                         ]
 
-            # Collect parameter bytes
+            # Collect arguments from stream
             with m.Case(2):
-                with m.If(self.rxedLen >= self.rxLen):
-                    m.d.sync += self.execState.eq(3)
-                with m.Elif(self.streamOut.valid & self.streamOut.ready):
-                    m.d.sync += [
-                        self.rxBlock.word_select(self.rxedLen,8).eq(self.streamOut.payload),
-                        self.rxedLen.eq(self.rxedLen + 1),
-                    ]
-                with m.Else():
-                    with m.If(~self.streamOut.valid):
-                        # Stream ended prematurely
-                        m.d.sync += self.txBlock.word_select(1,8).eq(self.execCmdCount)
-                        m.next = 'RESPOND'
+                with m.If(self.rxedLen < self.rxLen):
+                    with m.If(self.streamOut.valid & self.streamOut.ready):
+                        m.d.sync += [
+                            self.rxBlock.word_select(self.rxedLen, 8).eq(self.streamOut.payload),
+                            self.rxedLen.eq(self.rxedLen + 1)
+                        ]
                     with m.Else():
                         m.d.sync += self.busy.eq(0)
+                with m.Else():
+                    m.d.sync += self.execState.eq(3)
 
-            # Execute command - inline response generation
-            # We handle each command type directly here to build the concatenated response
+            # Execute command
             with m.Case(3):
-                # First, echo the command byte
                 m.d.sync += [
-                    self.txBlock.word_select(self.txLen,8).eq(self.rxBlock.word_select(0,8)),
-                    self.txLen.eq(self.txLen + 1),
+                    self.dispatcher_return.eq(1),
+                    self.execFromQueue.eq(0),
+                    # Echo command byte
+                    self.txBlock.word_select(self.txLen, 8).eq(self.rxBlock.word_select(0, 8)),
+                    self.txLen.eq(self.txLen + 1)
                 ]
-
-                # Handle each command type and append its response
-                with m.Switch(self.rxBlock.word_select(0,8)):
-                    with m.Case(DAP_Disconnect):
-                        # Response: <0x03> <0x00>
-                        m.d.sync += [
-                            self.running.eq(0),
-                            self.connected.eq(0),
-                            self.isJTAG.eq(1),
-                            self.txBlock.word_select(self.txLen + 1,8).eq(C(0,8)),
-                            self.txLen.eq(self.txLen + 2),
-                            self.execCmdCount.eq(self.execCmdCount + 1),
-                            self.execState.eq(0),
-                        ]
-
-                    with m.Case(DAP_HostStatus):
-                        # Response: <0x01> <0x00>
-                        with m.Switch(self.rxBlock.word_select(1,8)):
-                            with m.Case(0x00):
-                                m.d.sync += self.connected.eq(self.rxBlock.word_select(2,8)==C(1,8))
-                            with m.Case(0x01):
-                                m.d.sync += self.running.eq(self.rxBlock.word_select(2,8)==C(1,8))
-                        m.d.sync += [
-                            self.txBlock.word_select(self.txLen + 1,8).eq(C(0,8)),
-                            self.txLen.eq(self.txLen + 2),
-                            self.execCmdCount.eq(self.execCmdCount + 1),
-                            self.execState.eq(0),
-                        ]
-
-                    with m.Case(DAP_SWO_Transport):
-                        # Response: <0x17> <Status>
-                        transport = self.rxBlock.word_select(1,8)
-                        with m.If((transport == SWO_TRANSPORT_NONE) | (transport == SWO_TRANSPORT_DATA)):
-                            m.d.sync += [
-                                self.swoTransport.eq(transport),
-                                self.txBlock.word_select(self.txLen + 1,8).eq(C(0,8)),
-                            ]
-                        with m.Else():
-                            m.d.sync += self.txBlock.word_select(self.txLen + 1,8).eq(C(0xFF,8))
-                        m.d.sync += [
-                            self.txLen.eq(self.txLen + 2),
-                            self.execCmdCount.eq(self.execCmdCount + 1),
-                            self.execState.eq(0),
-                        ]
-
-                    with m.Case(DAP_SWO_Mode):
-                        # Response: <0x18> <Status>
-                        mode = self.rxBlock.word_select(1,8)
-                        with m.If((mode == SWO_MODE_OFF) | (mode == SWO_MODE_UART) | (mode == SWO_MODE_MANCHESTER)):
-                            m.d.sync += [
-                                self.swoMode.eq(mode),
-                                self.txBlock.word_select(self.txLen + 1,8).eq(C(0,8)),
-                            ]
-                            with m.If(mode == SWO_MODE_OFF):
-                                m.d.sync += self.swo_mode_out.eq(0x00)
-                            with m.Elif(mode == SWO_MODE_UART):
-                                m.d.sync += self.swo_mode_out.eq(0x12)
-                            with m.Elif(mode == SWO_MODE_MANCHESTER):
-                                m.d.sync += self.swo_mode_out.eq(0x10)
-                        with m.Else():
-                            m.d.sync += self.txBlock.word_select(self.txLen + 1,8).eq(C(0xFF,8))
-                        m.d.sync += [
-                            self.txLen.eq(self.txLen + 2),
-                            self.execCmdCount.eq(self.execCmdCount + 1),
-                            self.execState.eq(0),
-                        ]
-
-                    with m.Case(DAP_SWO_Control):
-                        # Response: <0x1A> <Status>
-                        control = self.rxBlock.word_select(1,8)
-                        with m.If(control == 0):
-                            m.d.sync += [
-                                self.swoActive.eq(0),
-                                self.txBlock.word_select(self.txLen + 1,8).eq(C(0,8)),
-                            ]
-                        with m.Elif(control == 1):
-                            with m.If(self.swoMode != SWO_MODE_OFF):
-                                m.d.sync += [
-                                    self.swoActive.eq(1),
-                                    self.swoOverrun.eq(0),
-                                    self.txBlock.word_select(self.txLen + 1,8).eq(C(0,8)),
-                                ]
-                            with m.Else():
-                                m.d.sync += self.txBlock.word_select(self.txLen + 1,8).eq(C(0xFF,8))
-                        with m.Else():
-                            m.d.sync += self.txBlock.word_select(self.txLen + 1,8).eq(C(0xFF,8))
-                        m.d.sync += [
-                            self.txLen.eq(self.txLen + 2),
-                            self.execCmdCount.eq(self.execCmdCount + 1),
-                            self.execState.eq(0),
-                        ]
-
-                    with m.Case(DAP_SWO_Baudrate):
-                        # Response: <0x19> <Baudrate:4>
-                        requested_baudrate = self.rxBlock.bit_select(8,32)
-                        m.d.sync += [
-                            self.swoBaudrate.eq(requested_baudrate),
-                            self.swo_baudrate_out.eq(requested_baudrate),
-                            self.txBlock.bit_select((self.txLen + 1)*8, 32).eq(requested_baudrate),
-                            self.txLen.eq(self.txLen + 5),
-                            self.execCmdCount.eq(self.execCmdCount + 1),
-                            self.execState.eq(0),
-                        ]
-
-                    with m.Default():
-                        # For other commands, just return the command with 0x00 status
-                        # This is a simplified fallback
-                        m.d.sync += [
-                            self.txBlock.word_select(self.txLen + 1,8).eq(C(0,8)),
-                            self.txLen.eq(self.txLen + 2),
-                            self.execCmdCount.eq(self.execCmdCount + 1),
-                            self.execState.eq(0),
-                        ]
+                m.next = 'Dispatch'
 
     # ----------------------------------------------------------------------------------
     # ----------------------------------------------------------------------------------
@@ -1281,8 +1309,11 @@ class CMSIS_DAP(Elaboratable):
         with m.If(self.dbg_done==0):
             m.d.sync += self.dbgif.go.eq(0)
         with m.Elif(self.dbg_done==1):
-            m.d.sync += self.txBlock.bit_select(16,32).eq(self.dbgif.dread)
-            m.next = "RESPOND"
+            m.d.sync += [
+                self.txBlock.bit_select(self.txLen*8, 32).eq(self.dbgif.dread),
+                self.txLen.eq(self.txLen + 4)
+            ]
+            m.next = "COMPLETE_COMMAND"
 
     # ----------------------------------------------------------------------------------
     def RESP_TransferConfigure(self, m):
@@ -1325,10 +1356,10 @@ class CMSIS_DAP(Elaboratable):
             m.next = 'DAP_Transfer_PROCESS'
         with m.Else():
             m.d.sync += [
-                self.txBlock.word_select(2,8).eq(C(1,8)),
-                self.txLen.eq(3)
+                self.txBlock.word_select(self.txLen, 8).eq(1),
+                self.txLen.eq(self.txLen + 1)
                 ]
-            m.next = 'RESPOND'
+            m.next = 'COMPLETE_COMMAND'
 
 
     def RESP_Transfer_Process(self, m):
@@ -1458,7 +1489,8 @@ class CMSIS_DAP(Elaboratable):
             with m.Case(8):
                 with m.If(self.dbg_done==1):
                     # Write return value from this command into return frame
-                    m.d.sync += self.txBlock.word_select(2,8).eq(Cat(self.dbgif.ack,self.dbgif.perr,C(0,4))),
+                    m.d.sync += self.txBlock.word_select(self.txLen, 8).eq(Cat(self.dbgif.ack,self.dbgif.perr,C(0,4))),
+                    self.txLen.eq(self.txLen + 1),
 
                     # Now lets figure out how to handle this response....
                     # If we're to retry, then lets do it
@@ -1497,22 +1529,12 @@ class CMSIS_DAP(Elaboratable):
                     m.d.sync += self.tfr_txb.eq(0)
 
             # Transfer completed, start sending data back -----------------------------------------
-            with m.Case(10,11,12):
-                with m.If(self.streamIn.ready):
-                    m.d.sync += [
-                        self.streamIn.payload.eq(self.txBlock.word_select((self.tfr_txb-10).as_unsigned(),8)),
-                        self.streamIn.valid.eq(1),
-                        self.tfr_txb.eq(self.tfr_txb+1),
-                        self.streamIn.last.eq(self.isV2 & (self.tfr_txb==12) & (self.tfrram.adr==0))
-                    ]
-
-            # Initial data sent, send any remaining material ------------------------------------------
-            with m.Case(13):
-                m.next = 'UPLOAD_RXED_DATA'
+            with m.Case(10):
                 m.d.sync += [
                     self.txb.eq(0),
                     self.txedLen.eq((self.tfrram.adr*4)+3)  # Record length of data to be returned
                 ]
+                m.next = 'UPLOAD_RXED_DATA'
 
     # ----------------------------------------------------------------------------------
     # ----------------------------------------------------------------------------------
@@ -1560,10 +1582,10 @@ class CMSIS_DAP(Elaboratable):
             m.next = 'DAP_TransferBlock_PROCESS'
         with m.Else():
             m.d.sync += [
-                self.txBlock.bit_select(24,8).eq(C(1,8)),
-                self.txLen.eq(4)
+                self.txBlock.word_select(self.txLen, 8).eq(1),
+                self.txLen.eq(self.txLen + 1)
             ]
-            m.next = 'RESPOND'
+            m.next = 'COMPLETE_COMMAND'
 
     def RESP_TransferBlock_Process(self, m):
         m.d.comb += self.tfrram.dat_w.eq(self.dbgif.dread)
@@ -1604,7 +1626,10 @@ class CMSIS_DAP(Elaboratable):
             with m.Case(6):
                 with m.If(self.dbg_done==1):
                     # Write return value from this command into return frame
-                    m.d.sync += self.txBlock.bit_select(24,8).eq(Cat(self.dbgif.ack,self.dbgif.perr,C(0,4))),
+                    m.d.sync += [
+                        self.txBlock.word_select(self.txLen, 8).eq(Cat(self.dbgif.ack,self.dbgif.perr,C(0,4))),
+                        self.txLen.eq(self.txLen + 1)
+                    ]
 
                     # Now lets figure out how to handle this response
                     # If we're to retry, then let's do it
@@ -1644,7 +1669,7 @@ class CMSIS_DAP(Elaboratable):
                         self.streamIn.valid.eq(1),
                         self.tfB_txb.eq(self.tfB_txb+1),
                         # End of transfer if there are no data to return
-                        self.streamIn.last.eq(self.isV2 & (self.tfB_txb==11) & ((self.dbgif.rnw==0) | (self.tfrram.adr==0)))
+                        self.streamIn.last.eq(self.isV2 & ((self.tfB_txb==11) | ((self.dbgif.rnw==0) & (self.tfB_txb==8))))
                     ]
 
             # Initial data sent, decide what to do next ----------------------------------------------
@@ -1705,7 +1730,7 @@ class CMSIS_DAP(Elaboratable):
                 with m.If(self.streamIn.ready):
                     with m.If(~self.transferCCount.bool()):
                         with (m.If(self.isV2)):
-                            m.next = 'IDLE'
+                            m.next = 'COMPLETE_COMMAND'
                         with m.Else():
                             m.next = 'V1PACKETFILL'
                     with m.Else():
@@ -1926,7 +1951,7 @@ class CMSIS_DAP(Elaboratable):
 
                     # Default return is packet name followed by 0 (no error)
                     self.txBlock.word_select(0,16).eq(Cat(self.streamOut.payload,C(0,8))),
-                    self.txLen.eq(2),
+                    self.txLen.eq(1),
 
                     # Grab incoming from usb
                     self.rxedLen.eq(1),
@@ -1978,9 +2003,8 @@ class CMSIS_DAP(Elaboratable):
                         m.next = 'RxParams'
 
                     with m.Case(DAP_QueueCommands):
-                        # DAP_QueueCommands needs NumCmd (1 byte)
-                        m.d.sync+=self.rxLen.eq(2)
-                        m.next = 'RxParams'
+                        # Handle QueueCommands directly to control stream consumption explicitly
+                        m.next = 'RESP_QueueCommands_Setup'
 
                     with m.Default():
                         # Check if queue is active and this is a non-queue command
@@ -2019,110 +2043,117 @@ class CMSIS_DAP(Elaboratable):
             # Dispatch the command - we've got everything for this packet so let's process it
             # -------------------------------------------------------------------------------
             with m.State('Dispatch'):
-                with m.Switch(self.rxBlock.word_select(0,8)):
+                # If queue is active and this is a standard command, execute queue first
+                with m.If((self.dispatcher_return == 0) & self.queueActive):
+                    self.RESP_ExecuteQueuedCommands_Setup(m)
+                with m.Else():
+                    # Initialize response packet with the command byte ONLY for standard commands
+                    with m.If(self.dispatcher_return == 0):
+                        m.d.sync += [
+                            self.txBlock.word_select(0, 8).eq(self.rxBlock.word_select(0, 8)),
+                            self.txLen.eq(1),
+                            self.txedLen.eq(0)
+                        ]
+                    with m.Switch(self.rxBlock.word_select(0,8)):
 
-                    # General Commands
-                    # ================
-                    with m.Case(DAP_Info):
-                        self.RESP_Info(m)
+                        # General Commands
+                        # ================
+                        with m.Case(DAP_Info):
+                            self.RESP_Info(m)
 
-                    with m.Case(DAP_HostStatus):
-                        self.RESP_HostStatus(m)
+                        with m.Case(DAP_HostStatus):
+                            self.RESP_HostStatus(m)
 
-                    with m.Case(DAP_Connect):
-                        self.RESP_Connect_Setup(m)
+                        with m.Case(DAP_Connect):
+                            self.RESP_Connect_Setup(m)
 
-                    with m.Case(DAP_Disconnect):
-                        self.RESP_Disconnect(m)
+                        with m.Case(DAP_Disconnect):
+                            self.RESP_Disconnect(m)
 
-                    with m.Case(DAP_WriteABORT):
-                        self.RESP_WriteABORT(m)
+                        with m.Case(DAP_WriteABORT):
+                            self.RESP_WriteABORT(m)
 
-                    with m.Case(DAP_Delay):
-                        self.RESP_Delay(m)
+                        with m.Case(DAP_Delay):
+                            self.RESP_Delay(m)
 
-                    with m.Case(DAP_ResetTarget):
-                        self.RESP_ResetTarget(m)
+                        with m.Case(DAP_ResetTarget):
+                            self.RESP_ResetTarget(m)
 
-                    # Common SWD/JTAG Commands
-                    # ========================
-                    with m.Case(DAP_SWJ_Pins):
-                        self.RESP_SWJ_Pins_Setup(m)
+                        # Common SWD/JTAG Commands
+                        # ========================
+                        with m.Case(DAP_SWJ_Pins):
+                            self.RESP_SWJ_Pins_Setup(m)
 
-                    with m.Case(DAP_SWJ_Clock):
-                        self.RESP_SWJ_Clock(m)
+                        with m.Case(DAP_SWJ_Clock):
+                            self.RESP_SWJ_Clock(m)
 
-                    with m.Case(DAP_SWJ_Sequence):
-                        self.RESP_SWJ_Sequence_Setup(m)
+                        with m.Case(DAP_SWJ_Sequence):
+                            self.RESP_SWJ_Sequence_Setup(m)
 
-                    # SWD Commands
-                    # ============
-                    with m.Case(DAP_SWD_Configure):
-                        self.RESP_SWD_Configure(m)
+                        # SWD Commands
+                        # ============
+                        with m.Case(DAP_SWD_Configure):
+                            self.RESP_SWD_Configure(m)
 
-                    with m.Case(DAP_SWD_Sequence):
-                        self.RESP_Sequence_Setup(m)
+                        with m.Case(DAP_SWD_Sequence):
+                            self.RESP_Sequence_Setup(m)
 
-                    # SWO Commands
-                    # ============
-                    with m.Case(DAP_SWO_Transport):
-                        self.RESP_SWO_Transport(m)
+                        # SWO Commands
+                        # ============
+                        with m.Case(DAP_SWO_Transport):
+                            self.RESP_SWO_Transport(m)
 
-                    with m.Case(DAP_SWO_Mode):
-                        self.RESP_SWO_Mode(m)
+                        with m.Case(DAP_SWO_Mode):
+                            self.RESP_SWO_Mode(m)
 
-                    with m.Case(DAP_SWO_Baudrate):
-                        self.RESP_SWO_Baudrate(m)
+                        with m.Case(DAP_SWO_Baudrate):
+                            self.RESP_SWO_Baudrate(m)
 
-                    with m.Case(DAP_SWO_Control):
-                        self.RESP_SWO_Control(m)
+                        with m.Case(DAP_SWO_Control):
+                            self.RESP_SWO_Control(m)
 
-                    with m.Case(DAP_SWO_Status):
-                        self.RESP_SWO_Status(m)
+                        with m.Case(DAP_SWO_Status):
+                            self.RESP_SWO_Status(m)
 
-                    with m.Case(DAP_SWO_ExtendedStatus):
-                        self.RESP_SWO_ExtendedStatus(m)
+                        with m.Case(DAP_SWO_ExtendedStatus):
+                            self.RESP_SWO_ExtendedStatus(m)
 
-                    with m.Case(DAP_SWO_Data):
-                        self.RESP_SWO_Data(m)
+                        with m.Case(DAP_SWO_Data):
+                            self.RESP_SWO_Data(m)
 
-                    # JTAG Commands
-                    # =============
-                    with m.Case(DAP_JTAG_Sequence):
-                        self.RESP_Sequence_Setup(m)
+                        # JTAG Commands
+                        # =============
+                        with m.Case(DAP_JTAG_Sequence):
+                            self.RESP_Sequence_Setup(m)
 
-                    with m.Case(DAP_JTAG_Configure):
-                        self.RESP_JTAG_Configure_Setup(m)
+                        with m.Case(DAP_JTAG_Configure):
+                            self.RESP_JTAG_Configure_Setup(m)
 
-                    with m.Case(DAP_JTAG_IDCODE):
-                        self.RESP_JTAG_IDCODE_Setup(m)
+                        with m.Case(DAP_JTAG_IDCODE):
+                            self.RESP_JTAG_IDCODE_Setup(m)
 
-                    # Transfer Commands
-                    # =================
-                    with m.Case(DAP_TransferConfigure):
-                        self.RESP_TransferConfigure(m)
+                        # Transfer Commands
+                        # =================
+                        with m.Case(DAP_TransferConfigure):
+                            self.RESP_TransferConfigure(m)
 
-                    with m.Case(DAP_Transfer):
-                        self.RESP_Transfer_Setup(m)
+                        with m.Case(DAP_Transfer):
+                            self.RESP_Transfer_Setup(m)
 
-                    with m.Case(DAP_TransferBlock):
-                        self.RESP_TransferBlock_Setup(m)
+                        with m.Case(DAP_TransferBlock):
+                            self.RESP_TransferBlock_Setup(m)
 
-                    # Atomic Commands
-                    # ===============
-                    with m.Case(DAP_ExecuteCommands):
-                        self.RESP_ExecuteCommands_Setup(m)
+                        # Atomic Commands
+                        # ===============
+                        with m.Case(DAP_ExecuteCommands):
+                            self.RESP_ExecuteCommands_Setup(m)
 
-                    with m.Case(DAP_QueueCommands):
-                        self.RESP_QueueCommands_Setup(m)
+                        with m.Case(DAP_QueueCommands):
+                            self.RESP_QueueCommands_Setup(m)
 
-                    # AOB
-                    # ===
-                    with m.Default():
-                        # Check if queue is active - if so, execute queued commands first
-                        with m.If(self.queueActive):
-                            self.RESP_ExecuteQueuedCommands_Setup(m)
-                        with m.Else():
+                        # AOB
+                        # ===
+                        with m.Default():
                             m.next = 'Error'
 
     #########################################################################################
@@ -2177,6 +2208,9 @@ class CMSIS_DAP(Elaboratable):
             with m.State('DAP_ExecuteCommands_PROCESS'):
                 self.RESP_ExecuteCommands_Process(m)
 
+            with m.State('RESP_QueueCommands_Setup'):
+                self.RESP_QueueCommands_Setup(m)
+
             with m.State('DAP_QueueCommands_STORE'):
                 self.RESP_QueueCommands_Store(m)
 
@@ -2189,6 +2223,25 @@ class CMSIS_DAP(Elaboratable):
                 self.RESP_ExecuteQueuedCommands_Setup(m)
 
     #########################################################################################
+
+            with m.State('COMPLETE_COMMAND'):
+                with m.Switch(self.dispatcher_return):
+                    with m.Case(0): # Standard
+                        m.next = 'RESPOND'
+                    with m.Case(1): # ExecuteCommands
+                        m.d.sync += [
+                            self.execCmdCount.eq(self.execCmdCount + 1),
+                            self.execState.eq(0)
+                        ]
+                        m.next = 'DAP_ExecuteCommands_PROCESS'
+                    with m.Case(2): # ExecuteQueued
+                        m.d.sync += [
+                            self.txedLen.eq(0), # Start copying from txBlock
+                            self.execState.eq(31) # Copy response state
+                        ]
+                        m.next = 'DAP_ExecuteQueued_PROCESS'
+                    with m.Default():
+                        m.next = 'IDLE'
 
             with m.State('RESPOND'):
                 m.d.sync += [
