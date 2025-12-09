@@ -40,6 +40,7 @@ class PhysicalUARTACMRequestHandler(USBRequestHandler):
         rx = self.interface.rx
         
         # Receive data bytes (same pattern as TraceUSBHandler.handle_set_async_baudrate)
+        m.d.comb += rx.ready.eq(byte_index < 7)
         with m.If(rx.next & rx.valid):
             with m.If(byte_index < 7):
                 m.d.usb += [

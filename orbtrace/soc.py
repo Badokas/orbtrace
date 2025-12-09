@@ -680,9 +680,11 @@ class OrbSoC(SoCCore):
         This creates a CDC ACM interface that bridges USB to a physical UART,
         similar to FTDI or CH340 USB-serial adapters.
         """
+        """
         # Create physical UART PHY with default baud rate
         uart_pads = self.platform.request('serial0')
-        self.submodules.physical_uart_phy = uart.UARTPHY(uart_pads, self.sys_clk_freq, 115200)
+        from .physical_uart_phy import PhysicalUARTPHY
+        self.submodules.physical_uart_phy = PhysicalUARTPHY(uart_pads, self.sys_clk_freq, 115200)
 
         # USB interface allocation
         comm_if = self.usb_alloc.interface(with_winusb=False)
