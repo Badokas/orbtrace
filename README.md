@@ -13,6 +13,24 @@ On the TRACE side primary the gateware exports a USB-Bulk endpoint carrying 1-4 
 
 Full documentation for Orbtrace is available via Read The Docs at https://orbtrace.readthedocs.io/en/latest/. You should also checkout https://orbcode.org/.
 
+Testing
+-------
+
+To run the full verification suite, use the standard Python unittest discovery:
+
+`pdm run python -m unittest discover tests`
+
+You can also run individual verification scripts, for example:
+
+`pdm run python tests/test_physical_uart.py`
+
+The test suite covers:
+- CMSIS-DAP Atomic Commands (`test_cmsis_dap_atomic.py`)
+- CMSIS-DAP SWO Functions (`test_cmsis_dap_swo.py`)
+- Physical UART Bridge Logic (`test_physical_uart.py`)
+- Physical UART PHY Integration (`test_physical_uart_phy.py`)
+- Other core components (`test_cobs.py`, `test_stream_utils.py`, `test_tpiu.py`)
+
 Building
 --------
 
