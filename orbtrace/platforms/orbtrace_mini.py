@@ -8,7 +8,7 @@ from litex.soc.integration.soc import SoCRegion
 from ..crg_ecp5 import CRG
 
 from litespi.opcodes import SpiNorFlashOpCodes as Codes
-from ..flash_modules import W25Q128JV # S25FL064L
+from ..flash_modules import S25FL064L
 
 from ..hyperram import HyperRAM
 
@@ -20,84 +20,79 @@ from migen import ClockDomainsRenamer
 
 _io = [
     # Clk / Rst
-    ('clk30', 0, Pins('A8'), IOStandard('LVCMOS33')), # v9eng: solder 30mhz osc
+    ('clk30', 0, Pins('L16'), IOStandard('LVCMOS33')),
 
     # Leds
-    ('serial_led', 0, Pins('C6'), IOStandard('LVCMOS33')), # v9eng - was D6 on v9_1
+    ('serial_led', 0, Pins('N12'), IOStandard('LVCMOS33')),
 
-    ('programn', 0, Pins('T13'), IOStandard('LVCMOS33')), # v9eng
-    ('btn', 0, Pins('B7'), IOStandard('LVCMOS33'), Misc('PULLMODE=NONE')), # v9eng
-    # ('btn_user', 0, Pins('B5'), IOStandard('LVCMOS33'), Misc('PULLMODE=NONE')), # v9eng
-
-    ('userled1', 0, Pins('T15'), IOStandard('LVCMOS33')),
-    ('userled2', 0, Pins('T14'), IOStandard('LVCMOS33')),
+    ('programn', 0, Pins('P11'), IOStandard('LVCMOS33')),
+    ('btn', 0, Pins('P12'), IOStandard('LVCMOS33'), Misc('PULLMODE=NONE')),
 
     # Debug
     ('debug', 0,
-        Subsignal('jtck',     Pins('C9')),  # v9eng ok
-        Subsignal('jtck_dir', Pins('D7')),  # v9eng ok
-        Subsignal('jtms',     Pins('D8')),  # v9eng ok
-        Subsignal('jtms_dir', Pins('C7')),  # v9eng ok
-        Subsignal('jtdo',     Pins('C15')), # v9eng ok
-        Subsignal('jtdi',     Pins('B16')), # v9eng ok
-        Subsignal('jtdi_dir', Pins('C10')), # v9eng ok
-        Subsignal('nrst',     Pins('D16')), # v9eng ok
-        Subsignal('nrst_dir', Pins('C16')), # v9eng ok
+        Subsignal('jtck',     Pins('B13')),
+        Subsignal('jtck_dir', Pins('B14')),
+        Subsignal('jtms',     Pins('A14')),
+        Subsignal('jtms_dir', Pins('A15')),
+        Subsignal('jtdo',     Pins('B12')),
+        Subsignal('jtdi',     Pins('A12')),
+        Subsignal('jtdi_dir', Pins('A13')),
+        Subsignal('nrst',     Pins('A11')),
+        Subsignal('nrst_dir', Pins('B11')),
         IOStandard('LVCMOS33')
     ),
 
     # Trace
     ('trace', 0,
-        Subsignal('clk',  Pins('B13')), # v9eng
-        Subsignal('data', Pins('A13 A14 B14 C14')), # v9eng
+        Subsignal('clk',  Pins('C8')),
+        Subsignal('data', Pins('A10 B9 A9 B8')),
         IOStandard('LVCMOS33')
     ),
 
     # Target power
     ('target_power', 0,
-        Subsignal('vtref_en',    Pins('P16')), # v9eng: dead pin
-        Subsignal('vtref_sel',   Pins('L14')), # v9eng: dead pin
-        Subsignal('vtref_fault', Pins('N16')), # v9eng: dead pin
-        Subsignal('vtpwr_en',    Pins('C5')),  # v9eng
-        Subsignal('vtpwr_sel',   Pins('M14')), # v9eng: dead pin
-        Subsignal('vtpwr_fault', Pins('P15')), # v9eng : dead pin
+        Subsignal('vtref_en',    Pins('C6')),
+        Subsignal('vtref_sel',   Pins('D6')),
+        Subsignal('vtref_fault', Pins('C5')),
+        Subsignal('vtpwr_en',    Pins('D4')),
+        Subsignal('vtpwr_sel',   Pins('C4')),
+        Subsignal('vtpwr_fault', Pins('D5')),
         IOStandard('LVCMOS33')
     ),
 
     # GPIO
     ('gpio', 0,
-        Subsignal('data', Pins('B8')), # v9eng ok
-        Subsignal('dir',  Pins('A7')), # v9eng ok
+        Subsignal('data', Pins('A2')),
+        Subsignal('dir',  Pins('B3')),
     ),
     ('gpio', 1,
-        Subsignal('data', Pins('D4')), # v9eng ok
-        Subsignal('dir',  Pins('B9')), # v9eng ok
+        Subsignal('data', Pins('A3')),
+        Subsignal('dir',  Pins('A4')),
     ),
     ('gpio', 2,
-        Subsignal('data', Pins('D9')), # v9eng ok
-        Subsignal('dir',  Pins('E4')), # v9eng ok
+        Subsignal('data', Pins('B4')),
+        Subsignal('dir',  Pins('B5')),
     ),
     ('gpio', 3,
-        Subsignal('data', Pins('C11')), # v9eng ok
-        Subsignal('dir',  Pins('C13')), # v9eng ok
+        Subsignal('data', Pins('A5')),
+        Subsignal('dir',  Pins('A6')),
     ),
     ('gpio', 4,
-        Subsignal('data', Pins('B11')), # v9eng ok
-        Subsignal('dir',  Pins('C12')), # v9eng ok
+        Subsignal('data', Pins('C7')),
+        Subsignal('dir',  Pins('B7')),
     ),
-    # ('gpio', 5,
-    #     Subsignal('data', Pins('E4')), # v9eng: doesn't exist on trasos rev1
-    #     Subsignal('dir',  Pins('B9')), # v9eng:  doesn't exist on trasos rev1
-    # ),
+    ('gpio', 5,
+        Subsignal('data', Pins('A7')),
+        Subsignal('dir',  Pins('A8')),
+    ),
 
     # HyperRAM
     ('hyperram', 0,
-        Subsignal('rst_n',  Pins('C1')), # v9eng: ok
-        Subsignal('cs_n', Pins('B2')),   # v9eng: ok
-        Subsignal('clk',  Pins('C3')),   # v9eng: ok
-        # Subsignal('clk_n',  Pins('D3')), # v9eng: not used atm
-        Subsignal('rwds', Pins('D1')),   # v9eng: ok
-        Subsignal('dq',   Pins('F2 B1 C2 E1 E3 E2 F3 G4')), # v9eng: ok
+        Subsignal('rst_n',  Pins('M16')),
+        Subsignal('cs_n', Pins('M15')),
+        Subsignal('clk',  Pins('N16')),
+        Subsignal('rwds', Pins('R12')),
+        Subsignal('dq',   Pins('T15 P13 T14 R13 T13 R14 R15 P14')),
         IOStandard('LVCMOS33')
     ),
 
@@ -118,30 +113,21 @@ _io = [
 
     # USB
     ('ulpi', 0,
-        Subsignal('rst_n',  Pins('T2')),
-        Subsignal('clk_o',  Pins('T3')),
-        Subsignal('dir',  Pins('P2')),
-        Subsignal('nxt',  Pins('P1')),
-        Subsignal('stp',  Pins('R2')),
-        Subsignal('data', Pins('N1 M2 M1 L2 L1 K2 K1 K3')),
+        Subsignal('rst_n',  Pins('T4')),
+        Subsignal('clk_o',  Pins('R5')),
+        Subsignal('dir',  Pins('T3')),
+        Subsignal('nxt',  Pins('R3')),
+        Subsignal('stp',  Pins('R4')),
+        Subsignal('data', Pins('T2 R2 R1 P2 P1 N1 M2 M1')),
         IOStandard('LVCMOS33')
     ),
 
     # I2C
     ('i2c', 0,
-        Subsignal('scl', Pins('D13')), # v9eng: ok
-        Subsignal('sda', Pins('D11')), # v9eng: ok
+        Subsignal('scl', Pins('L2')),
+        Subsignal('sda', Pins('L1')),
         IOStandard('LVCMOS33')
     ),
-
-    # TO BE DONE: UART RX B4 TX A4
-    ("serial0", 0,
-        Subsignal("rx", Pins("B4")),
-        Subsignal("tx", Pins("A4")),
-        IOStandard("LVCMOS33"),
-        Misc('PULLMODE=UP')
-    ),
-
 ]
 
 # Connectors ---------------------------------------------------------------------------------------
@@ -177,16 +163,16 @@ class Platform(LatticePlatform):
         return crg
 
     def get_flash_module(self):
-        return W25Q128JV(Codes.READ_1_4_4)
+        return S25FL064L(Codes.READ_1_4_4)
 
     def add_leds(self, soc):
         soc.submodules.serial_led = SerialLedController(self.request('serial_led'), 5)
 
-        soc.led_status = soc.serial_led.leds[4]
-        soc.led_debug  = soc.serial_led.leds[3]
+        soc.led_status = soc.serial_led.leds[0]
+        soc.led_debug  = soc.serial_led.leds[1]
         soc.led_trace  = soc.serial_led.leds[2]
-        soc.led_vtref  = soc.serial_led.leds[1]
-        soc.led_vtpwr  = soc.serial_led.leds[0]
+        soc.led_vtref  = soc.serial_led.leds[3]
+        soc.led_vtpwr  = soc.serial_led.leds[4]
 
     def add_platform_specific(self, soc):
         # I2C
@@ -229,7 +215,6 @@ class Platform(LatticePlatform):
                 'with_debug': True,
                 'with_trace': True,
                 'with_target_power': True,
-                'with_physical_uart': False,
                 #'with_dfu': 'runtime',
                 'ecppack_bootaddr': '0x0',
                 'ecppack_freq': 62.0,
@@ -240,7 +225,6 @@ class Platform(LatticePlatform):
                 'uart_name': 'stream',
                 'with_debug': False,
                 'with_trace': False,
-                'with_physical_uart': False,
                 'with_dfu': 'bootloader',
                 'usb_pid': 0x3442,
                 'led_default': 0xd, # status=purple
@@ -257,7 +241,6 @@ class Platform(LatticePlatform):
                 'with_trace': False,
                 'with_reset_csr': True,
                 'with_test_io': True,
-                'with_physical_uart': False,
                 'with_dfu': 'bootloader',
                 'usb_pid': 0x0001,
                 'led_default': 0xe, # status=cyan
