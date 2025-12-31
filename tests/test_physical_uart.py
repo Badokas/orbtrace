@@ -140,12 +140,15 @@ class TestPhysicalUARTACM(unittest.TestCase):
             payload_data = [0x80, 0x25, 0x00, 0x00, 0x00, 0x00, 0x08]
             
             # The handler should accept data.
+            # Set rx.ready to simulate USB framework being ready to transfer
+            yield mock_if.rx.ready.eq(1)
             for i, byte in enumerate(payload_data):
                 yield mock_if.rx.valid.eq(1)
                 yield mock_if.rx.payload.eq(byte)
                 yield
             
             yield mock_if.rx.valid.eq(0)
+            yield mock_if.rx.ready.eq(0)
 
             # Status Phase - Host requests status (IN ZLP)
             yield mock_if.status_requested.eq(1)
