@@ -229,7 +229,7 @@ class Platform(LatticePlatform):
                 'with_debug': True,
                 'with_trace': True,
                 'with_target_power': True,
-                'with_physical_uart': False,
+                'with_physical_uart': True,
                 #'with_dfu': 'runtime',
                 'ecppack_bootaddr': '0x0',
                 'ecppack_freq': 62.0,
