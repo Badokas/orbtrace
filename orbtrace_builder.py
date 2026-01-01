@@ -58,8 +58,8 @@ def main():
     parser_orbtrace.add_argument('--with-physical-uart', action = 'store_true', help = 'Enable physical UART to USB bridge (like FTDI)')
     parser_orbtrace.add_argument('--without-physical-uart', action = 'store_false', dest = 'with_physical_uart')
 
-    parser_orbtrace.add_argument('--usb-vid', type = lambda x: int(x, 16), default = 0x1209, help = 'USB Vendor ID')
-    parser_orbtrace.add_argument('--usb-pid', type = lambda x: int(x, 16), default = 0x3443, help = 'USB Product ID')
+    parser_orbtrace.add_argument('--usb-vid', type = lambda x: int(x, 16), help = 'USB Vendor ID')
+    parser_orbtrace.add_argument('--usb-pid', type = lambda x: int(x, 16), help = 'USB Product ID')
 
     parser_orbtrace.add_argument('--led-default', type = lambda x: int(x, 16), default = 0xa, help = 'Default LED settings')
     parser_orbtrace.add_argument('--bootloader-auto-reset', action = 'store_true', help = 'Enable auto-reset to jump from bootloader to app')
@@ -80,6 +80,9 @@ def main():
     if not args.soc_csv:
         args.soc_csv = Path(args.output_dir) / 'gateware' / 'csr.csv'
 
+    usb_vid = args.usb_vid if args.usb_vid is not None else getattr(platform, 'usb_vid', 0x1209)
+    usb_pid = args.usb_pid if args.usb_pid is not None else getattr(platform, 'usb_pid', 0x3443)
+
     soc = OrbSoC(
         platform = platform,
         sys_clk_freq  = int(float(args.sys_clk_freq)),
@@ -90,8 +93,11 @@ def main():
         with_reset_csr = args.with_reset_csr,
         with_test_io = args.with_test_io,
         with_physical_uart = args.with_physical_uart,
-        usb_vid = args.usb_vid,
-        usb_pid = args.usb_pid,
+        usb_vid = usb_vid,
+        usb_pid = usb_pid,
+        usb_manufacturer = getattr(platform, 'usb_manufacturer', None),
+        usb_product = platform.usb_product(usb_pid) if hasattr(platform, 'usb_product') else None,
+        usb_serial = getattr(platform, 'usb_serial', None),
         led_default = args.led_default,
         bootloader_auto_reset = args.bootloader_auto_reset,
         **soc_core_argdict(args)

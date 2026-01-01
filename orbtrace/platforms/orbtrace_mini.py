@@ -165,6 +165,14 @@ class Platform(LatticePlatform):
     def get_flash_module(self):
         return S25FL064L(Codes.READ_1_4_4)
 
+    def usb_product(self, pid):
+        return "ORBtrace mini Bootloader" if pid == 0x3442 else "ORBtrace mini Test" if pid == 0x0001 else "ORBtrace mini"
+
+    usb_manufacturer = "ORBcode"
+    usb_serial       = "N/A"
+    usb_vid          = 0x1209
+    usb_pid          = 0x3443
+
     def add_leds(self, soc):
         soc.submodules.serial_led = SerialLedController(self.request('serial_led'), 5)
 

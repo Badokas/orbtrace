@@ -48,7 +48,7 @@ from litespi import LiteSPI
 from .usb_allocator import USBAllocator
 
 class OrbSoC(SoCCore):
-    def __init__(self, platform, sys_clk_freq, with_debug, with_trace, with_target_power, with_dfu, with_reset_csr, with_test_io, usb_vid, usb_pid, led_default, bootloader_auto_reset, with_physical_uart=False, **kwargs):
+    def __init__(self, platform, sys_clk_freq, with_debug, with_trace, with_target_power, with_dfu, with_reset_csr, with_test_io, usb_vid, usb_pid, led_default, bootloader_auto_reset, with_physical_uart=False, usb_manufacturer=None, usb_product=None, usb_serial=None, **kwargs):
 
         # SoCCore
         SoCCore.__init__(self, platform, sys_clk_freq,
@@ -80,7 +80,7 @@ class OrbSoC(SoCCore):
             # self.add_blinky_two()
 
         # USB
-        self.add_usb(usb_vid, usb_pid)
+        self.add_usb(usb_vid, usb_pid, usb_manufacturer, usb_product, usb_serial)
 
         # USB serial number
         self.add_usb_serialnumber()
@@ -923,7 +923,7 @@ class OrbSoC(SoCCore):
         else:
             self.usb_control_handlers.append(handler)
 
-    def add_usb(self, vid, pid):
+    def add_usb(self, vid, pid, manufacturer=None, product=None, serial=None):
         self.usb_alloc = USBAllocator()
 
         self.wrapper.connect_domain('usb')
@@ -938,9 +938,12 @@ class OrbSoC(SoCCore):
             d.bcdUSB             = 2.1 # Support BOS descriptors
             d.bcdDevice          = get_version_bcd()
 
-            d.iManufacturer      = "VOID9"
-            d.iProduct           = "TRASOS Bootloader" if pid == 0x3442 else "TRASOS Test" if pid == 0x0001 else "TRASOS"
-            d.iSerialNumber      = "N/A"
+            d.iManufacturer      = manufacturer if manufacturer is not None else "VOID9"
+            if product is not None:
+                d.iProduct = product
+            else:
+                d.iProduct = "TRASOS Bootloader" if pid == 0x3442 else "TRASOS Test" if pid == 0x0001 else "TRASOS"
+            d.iSerialNumber      = serial if serial is not None else "N/A"
 
             d.bNumConfigurations = 1
 

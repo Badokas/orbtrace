@@ -40,9 +40,9 @@ First install dependencies:
 
 Then build the gateware by running:
 
-`pdm run orbtrace_builder --platform orbtrace_mini --build`
+`pdm run orbtrace_builder --platform trasos --build`
 
-(You might also want `--profile dfu` and `--profile test` if you're working on those elements. They build in separate directories.)
+(Or `--platform orbtrace_mini` for the standard hardware. You might also want `--profile dfu` and `--profile test` if you're working on those elements. They build in separate directories.)
 
 To burn application firmware using boot button hold down the boot button while powring on the device (Status goes purple), then;
 

@@ -44,6 +44,14 @@ class Platform(lambdaconcept_ecpix5.Platform):
     def get_flash_module(self):
         return IS25LP256D(Codes.READ_1_4_4)
 
+    def usb_product(self, pid):
+        return "ORBtrace Bootloader" if pid == 0x3442 else "ORBtrace Test" if pid == 0x0001 else "ORBtrace"
+
+    usb_manufacturer = "ORBcode"
+    usb_serial       = "N/A"
+    usb_vid          = 0x1209
+    usb_pid          = 0x3443
+
     def add_leds(self, soc):
         soc.submodules.serial_led = SerialLedController(self.request('serial_led'), 5)
 

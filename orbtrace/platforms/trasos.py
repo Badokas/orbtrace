@@ -179,6 +179,14 @@ class Platform(LatticePlatform):
     def get_flash_module(self):
         return W25Q128JV(Codes.READ_1_4_4)
 
+    def usb_product(self, pid):
+        return "TRASOS Bootloader" if pid == 0x3442 else "TRASOS Test" if pid == 0x0001 else "TRASOS"
+
+    usb_manufacturer = "VOID9"
+    usb_serial       = "N/A"
+    usb_vid          = 0x1209
+    usb_pid          = 0x3443
+
     def add_leds(self, soc):
         soc.submodules.serial_led = SerialLedController(self.request('serial_led'), 5)
 
