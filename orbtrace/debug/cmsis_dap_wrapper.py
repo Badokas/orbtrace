@@ -12,7 +12,7 @@ from litex.soc.interconnect.stream import Endpoint
 from litex.build.io import SDRInput, DDRInput, SDROutput, SDRTristate
 
 class CMSIS_DAP(Module):
-    def __init__(self, dbgif, wrapper):
+    def __init__(self, dbgif, wrapper, with_new_cmsis_dap=False):
         self.source = Endpoint([('data', 8)])
         self.sink = Endpoint([('data', 8)])
         self.is_v2 = Signal()
@@ -34,7 +34,7 @@ class CMSIS_DAP(Module):
         dbgif_wrapper = dbgIF_wrapper.DBGIF(dbgif, wrapper)
         wrapper.m.submodules += dbgif_wrapper
 
-        dap = cmsis_dap.CMSIS_DAP(stream_in, stream_out, dbgif_wrapper, is_v2)
+        dap = cmsis_dap.CMSIS_DAP(stream_in, stream_out, dbgif_wrapper, is_v2, with_new_cmsis_dap=with_new_cmsis_dap)
         wrapper.m.submodules += dap
 
         wrapper.connect(self.source.data, stream_in.payload)

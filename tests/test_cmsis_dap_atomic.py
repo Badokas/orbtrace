@@ -30,7 +30,7 @@ class TestCMSISDAPAtomic(unittest.TestCase):
         dbgif = MockDBGIF()
         is_v2 = Signal()
 
-        dut = CMSIS_DAP(stream_in, stream_out, dbgif, is_v2)
+        dut = CMSIS_DAP(stream_in, stream_out, dbgif, is_v2, with_new_cmsis_dap=True)
 
         def bench():
             yield is_v2.eq(1)
@@ -75,7 +75,7 @@ class TestCMSISDAPAtomic(unittest.TestCase):
         dbgif = MockDBGIF()
         is_v2 = Signal()
 
-        dut = CMSIS_DAP(stream_in, stream_out, dbgif, is_v2)
+        dut = CMSIS_DAP(stream_in, stream_out, dbgif, is_v2, with_new_cmsis_dap=True)
 
         def bench():
             yield is_v2.eq(1)

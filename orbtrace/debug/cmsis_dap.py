@@ -204,7 +204,8 @@ class ByteRam(Elaboratable):
 # ====================================
 
 class CMSIS_DAP(Elaboratable):
-    def __init__(self, streamIn, streamOut, dbgif, v2Indication):
+    def __init__(self, streamIn, streamOut, dbgif, v2Indication, with_new_cmsis_dap=False):
+        self.with_new_cmsis_dap = with_new_cmsis_dap
         # External interface (generally LEDs)
         self.running        = Signal()       # Flag for if target is running
         self.connected      = Signal()       # Flag for if target is connected
@@ -335,8 +336,10 @@ class CMSIS_DAP(Elaboratable):
                 m.d.sync += [ self.txBlock.bit_select(self.txLen*8, (1 + DAP_VERSION_STRING_LEN)*8).eq(DAP_VERSION_STRING),
                               self.txLen.eq(self.txLen + 1 + DAP_VERSION_STRING_LEN)  ]
             with m.Case(0xF0): # Get information about the Capabilities (BYTE) of the Debug Unit
+                capabilities = Signal(8)
+                m.d.comb += capabilities.eq(Mux(self.with_new_cmsis_dap, DAP_CAPABILITIES, 0x03)) # 0x03 = JTAG and SWD only
                 m.d.sync+=[self.txBlock.word_select(self.txLen, 8).eq(1),
-                           self.txBlock.word_select(self.txLen + 1, 8).eq(DAP_CAPABILITIES),
+                           self.txBlock.word_select(self.txLen + 1, 8).eq(capabilities),
                            self.txLen.eq(self.txLen + 2)]
             with m.Case(0xF1): # Get information about the Test Domain Timer Frequency (WORD)
                 m.d.sync += [ self.txBlock.word_select(self.txLen,8).eq(4),
@@ -1971,21 +1974,23 @@ class CMSIS_DAP(Elaboratable):
             with m.State('PacketSwitch'):
 
                 with m.Switch(self.rxBlock.word_select(0,8)):
-                    with m.Case(DAP_Disconnect, DAP_ResetTarget, DAP_SWO_Status, DAP_TransferAbort):
+                    if_new_dap = lambda *cases: [m.Case(c) for c in cases] if self.with_new_cmsis_dap else []
+
+                    with m.Case(DAP_Disconnect, DAP_ResetTarget, DAP_TransferAbort, DAP_SWO_Status):
                         m.d.sync+= self.rxLen.eq(1)
                         m.next='Dispatch'
 
-                    with m.Case(DAP_Info, DAP_Connect, DAP_SWD_Configure, DAP_SWO_Transport, DAP_SWJ_Sequence,
-                                DAP_SWO_Mode, DAP_SWO_Control, DAP_SWO_ExtendedStatus, DAP_JTAG_IDCODE,
-                                DAP_JTAG_Sequence,DAP_SWD_Sequence, DAP_JTAG_Configure):
+                    with m.Case(DAP_Info, DAP_Connect, DAP_SWD_Configure, DAP_SWJ_Sequence,
+                                DAP_JTAG_IDCODE, DAP_JTAG_Sequence, DAP_SWD_Sequence, DAP_JTAG_Configure,
+                                DAP_SWO_Transport, DAP_SWO_Mode, DAP_SWO_Control, DAP_SWO_ExtendedStatus):
                         m.d.sync+=self.rxLen.eq(2)
                         m.next = 'RxParams'
 
-                    with m.Case(DAP_HostStatus, DAP_SWO_Data, DAP_Delay, DAP_Transfer):
+                    with m.Case(DAP_HostStatus, DAP_Delay, DAP_Transfer, DAP_SWO_Data):
                         m.d.sync+=self.rxLen.eq(3)
                         m.next = 'RxParams'
 
-                    with m.Case(DAP_SWO_Baudrate, DAP_SWJ_Clock, DAP_TransferBlock):
+                    with m.Case(DAP_SWJ_Clock, DAP_TransferBlock, DAP_SWO_Baudrate):
                         m.d.sync+=self.rxLen.eq(5)
                         m.next = 'RxParams'
 
@@ -1997,14 +2002,15 @@ class CMSIS_DAP(Elaboratable):
                         m.d.sync+=self.rxLen.eq(7)
                         m.next = 'RxParams'
 
-                    with m.Case(DAP_ExecuteCommands):
-                        # DAP_ExecuteCommands needs NumCmd (1 byte)
-                        m.d.sync+=self.rxLen.eq(2)
-                        m.next = 'RxParams'
+                    if self.with_new_cmsis_dap:
+                        with m.Case(DAP_ExecuteCommands):
+                            # DAP_ExecuteCommands needs NumCmd (1 byte)
+                            m.d.sync+=self.rxLen.eq(2)
+                            m.next = 'RxParams'
 
-                    with m.Case(DAP_QueueCommands):
-                        # Handle QueueCommands directly to control stream consumption explicitly
-                        m.next = 'RESP_QueueCommands_Setup'
+                        with m.Case(DAP_QueueCommands):
+                            # Handle QueueCommands directly to control stream consumption explicitly
+                            m.next = 'RESP_QueueCommands_Setup'
 
                     with m.Default():
                         # Check if queue is active and this is a non-queue command
@@ -2079,6 +2085,30 @@ class CMSIS_DAP(Elaboratable):
                         with m.Case(DAP_ResetTarget):
                             self.RESP_ResetTarget(m)
 
+                        if self.with_new_cmsis_dap:
+                            # SWO Commands
+                            # ============
+                            with m.Case(DAP_SWO_Transport):
+                                self.RESP_SWO_Transport(m)
+
+                            with m.Case(DAP_SWO_Mode):
+                                self.RESP_SWO_Mode(m)
+
+                            with m.Case(DAP_SWO_Baudrate):
+                                self.RESP_SWO_Baudrate(m)
+
+                            with m.Case(DAP_SWO_Control):
+                                self.RESP_SWO_Control(m)
+
+                            with m.Case(DAP_SWO_Status):
+                                self.RESP_SWO_Status(m)
+
+                            with m.Case(DAP_SWO_ExtendedStatus):
+                                self.RESP_SWO_ExtendedStatus(m)
+
+                            with m.Case(DAP_SWO_Data):
+                                self.RESP_SWO_Data(m)
+
                         # Common SWD/JTAG Commands
                         # ========================
                         with m.Case(DAP_SWJ_Pins):
@@ -2097,29 +2127,6 @@ class CMSIS_DAP(Elaboratable):
 
                         with m.Case(DAP_SWD_Sequence):
                             self.RESP_Sequence_Setup(m)
-
-                        # SWO Commands
-                        # ============
-                        with m.Case(DAP_SWO_Transport):
-                            self.RESP_SWO_Transport(m)
-
-                        with m.Case(DAP_SWO_Mode):
-                            self.RESP_SWO_Mode(m)
-
-                        with m.Case(DAP_SWO_Baudrate):
-                            self.RESP_SWO_Baudrate(m)
-
-                        with m.Case(DAP_SWO_Control):
-                            self.RESP_SWO_Control(m)
-
-                        with m.Case(DAP_SWO_Status):
-                            self.RESP_SWO_Status(m)
-
-                        with m.Case(DAP_SWO_ExtendedStatus):
-                            self.RESP_SWO_ExtendedStatus(m)
-
-                        with m.Case(DAP_SWO_Data):
-                            self.RESP_SWO_Data(m)
 
                         # JTAG Commands
                         # =============
@@ -2143,13 +2150,14 @@ class CMSIS_DAP(Elaboratable):
                         with m.Case(DAP_TransferBlock):
                             self.RESP_TransferBlock_Setup(m)
 
-                        # Atomic Commands
-                        # ===============
-                        with m.Case(DAP_ExecuteCommands):
-                            self.RESP_ExecuteCommands_Setup(m)
+                        if self.with_new_cmsis_dap:
+                            # Atomic Commands
+                            # ===============
+                            with m.Case(DAP_ExecuteCommands):
+                                self.RESP_ExecuteCommands_Setup(m)
 
-                        with m.Case(DAP_QueueCommands):
-                            self.RESP_QueueCommands_Setup(m)
+                            with m.Case(DAP_QueueCommands):
+                                self.RESP_QueueCommands_Setup(m)
 
                         # AOB
                         # ===

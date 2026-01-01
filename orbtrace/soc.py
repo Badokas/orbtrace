@@ -48,7 +48,7 @@ from litespi import LiteSPI
 from .usb_allocator import USBAllocator
 
 class OrbSoC(SoCCore):
-    def __init__(self, platform, sys_clk_freq, with_debug, with_trace, with_target_power, with_dfu, with_reset_csr, with_test_io, usb_vid, usb_pid, led_default, bootloader_auto_reset, with_physical_uart=False, usb_manufacturer=None, usb_product=None, usb_serial=None, **kwargs):
+    def __init__(self, platform, sys_clk_freq, with_debug, with_trace, with_target_power, with_dfu, with_reset_csr, with_test_io, usb_vid, usb_pid, led_default, bootloader_auto_reset, with_physical_uart=False, with_new_cmsis_dap=False, usb_manufacturer=None, usb_product=None, usb_serial=None, **kwargs):
 
         # SoCCore
         SoCCore.__init__(self, platform, sys_clk_freq,
@@ -104,7 +104,7 @@ class OrbSoC(SoCCore):
         # Debug
         if with_debug:
             self.add_debug()
-            self.add_cmsis_dap()
+            self.add_cmsis_dap(with_new_cmsis_dap=with_new_cmsis_dap)
 
         # Target power
         if with_target_power:
@@ -289,9 +289,9 @@ class OrbSoC(SoCCore):
         # SWO
         self.comb += self.trace.swo.eq(self.dbgif.swo)
 
-    def add_cmsis_dap(self, with_v1 = True, with_v2 = True):
+    def add_cmsis_dap(self, with_v1 = True, with_v2 = True, with_new_cmsis_dap=False):
         # CMSIS-DAP.
-        self.submodules.cmsis_dap = CMSIS_DAP(self.dbgif, wrapper = self.wrapper)
+        self.submodules.cmsis_dap = CMSIS_DAP(self.dbgif, wrapper = self.wrapper, with_new_cmsis_dap=with_new_cmsis_dap)
 
         # LEDs
         if hasattr(self, 'led_debug'):
@@ -938,7 +938,7 @@ class OrbSoC(SoCCore):
             d.bcdUSB             = 2.1 # Support BOS descriptors
             d.bcdDevice          = get_version_bcd()
 
-            d.iManufacturer      = manufacturer if manufacturer is not None else "VOID9"
+            d.iManufacturer      = manufacturer if manufacturer is not None else "Orbcode"
             if product is not None:
                 d.iProduct = product
             else:

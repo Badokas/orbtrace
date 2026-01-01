@@ -237,7 +237,8 @@ class Platform(LatticePlatform):
                 'with_debug': True,
                 'with_trace': True,
                 'with_target_power': True,
-                'with_physical_uart': True,
+                'with_physical_uart': False,
+                'with_new_cmsis_dap': False,
                 #'with_dfu': 'runtime',
                 'ecppack_bootaddr': '0x0',
                 'ecppack_freq': 62.0,
@@ -252,7 +253,7 @@ class Platform(LatticePlatform):
                 'with_dfu': 'bootloader',
                 'usb_pid': 0x3442,
                 'led_default': 0xd, # status=purple
-                'output_dir': 'build/orbtrace_mini_dfu',
+                'output_dir': 'build/trasos_dfu',
                 'bootloader_auto_reset': True,
                 'ecppack_bootaddr': '0x100000',
                 'ecppack_freq': 62.0,
@@ -269,7 +270,7 @@ class Platform(LatticePlatform):
                 'with_dfu': 'bootloader',
                 'usb_pid': 0x0001,
                 'led_default': 0xe, # status=cyan
-                'output_dir': 'build/orbtrace_mini_test',
+                'output_dir': 'build/trasos_test',
                 'ecppack_compress': True,
             },
         }[profile]
