@@ -136,8 +136,8 @@ _io = [
 
     # TO BE DONE: UART RX B4 TX A4
     ("serial0", 0,
-        Subsignal("rx", Pins("B4")),
-        Subsignal("tx", Pins("A4")),
+        Subsignal("rx", Pins("A4")),
+        Subsignal("tx", Pins("B4")),
         IOStandard("LVCMOS33"),
         Misc('PULLMODE=UP')
     ),
@@ -237,8 +237,8 @@ class Platform(LatticePlatform):
                 'with_debug': True,
                 'with_trace': True,
                 'with_target_power': True,
-                'with_physical_uart': False,
-                'with_new_cmsis_dap': False,
+                'with_physical_uart': True,
+                'with_new_cmsis_dap': True,
                 #'with_dfu': 'runtime',
                 'ecppack_bootaddr': '0x0',
                 'ecppack_freq': 62.0,
