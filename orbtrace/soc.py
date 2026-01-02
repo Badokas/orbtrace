@@ -14,7 +14,7 @@ from .power.usb_handler import PowerUSBHandler
 from .amaranth_glue.wrapper import Wrapper
 from .amaranth_glue.luna import USBDevice, USBStreamOutEndpoint, USBStreamInEndpoint, USBMultibyteStreamInEndpoint
 from .amaranth_glue.usb_mem_bridge import MemRequestHandler
-from .debug import DBGIF, CMSIS_DAP
+from .debug import DBGIF
 from .amaranth_glue.dfu import DFUHandler
 
 from .usb_serialnumber import USBSerialNumberHandler
@@ -290,7 +290,8 @@ class OrbSoC(SoCCore):
         self.comb += self.trace.swo.eq(self.dbgif.swo)
 
     def add_cmsis_dap(self, with_v1 = True, with_v2 = True, with_new_cmsis_dap=False):
-        # CMSIS-DAP.
+        # CMSIS-DAP - wrapper handles conditional use of minimal version when new features disabled
+        from .debug import CMSIS_DAP
         self.submodules.cmsis_dap = CMSIS_DAP(self.dbgif, wrapper = self.wrapper, with_new_cmsis_dap=with_new_cmsis_dap)
 
         # LEDs

@@ -34,7 +34,12 @@ class CMSIS_DAP(Module):
         dbgif_wrapper = dbgIF_wrapper.DBGIF(dbgif, wrapper)
         wrapper.m.submodules += dbgif_wrapper
 
-        dap = cmsis_dap.CMSIS_DAP(stream_in, stream_out, dbgif_wrapper, is_v2, with_new_cmsis_dap=with_new_cmsis_dap)
+        # Use minimal (known working) version when new features disabled
+        if with_new_cmsis_dap:
+            dap = cmsis_dap.CMSIS_DAP(stream_in, stream_out, dbgif_wrapper, is_v2, with_new_cmsis_dap=True)
+        else:
+            from . import cmsis_dap_minimal
+            dap = cmsis_dap_minimal.CMSIS_DAP(stream_in, stream_out, dbgif_wrapper, is_v2)
         wrapper.m.submodules += dap
 
         wrapper.connect(self.source.data, stream_in.payload)
@@ -56,8 +61,9 @@ class CMSIS_DAP(Module):
         wrapper.connect(self.connected, dap.connected)
         wrapper.connect(self.running, dap.running)
 
-        # SWO configuration signals
-        wrapper.connect(self.swo_mode, dap.swo_mode_out)
-        wrapper.connect(self.swo_baudrate, dap.swo_baudrate_out)
-        wrapper.connect(self.swo_mode_strobe, dap.swo_mode_strobe)
-        wrapper.connect(self.swo_baudrate_strobe, dap.swo_baudrate_strobe)
+        # SWO configuration signals (only available when new features enabled)
+        if with_new_cmsis_dap:
+            wrapper.connect(self.swo_mode, dap.swo_mode_out)
+            wrapper.connect(self.swo_baudrate, dap.swo_baudrate_out)
+            wrapper.connect(self.swo_mode_strobe, dap.swo_mode_strobe)
+            wrapper.connect(self.swo_baudrate_strobe, dap.swo_baudrate_strobe)
