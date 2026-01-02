@@ -1926,9 +1926,10 @@ class CMSIS_DAP(Elaboratable):
 
         m.submodules.tfrram = self.tfrram = WideRam()
 
-        # Command queue and response queue RAMs for atomic commands
-        m.submodules.queueram = self.queueram = ByteRam(QUEUE_DEPTH)
-        m.submodules.respram = self.respram = ByteRam(QUEUE_RESP_DEPTH)
+        # Command queue and response queue RAMs for atomic commands (only when enabled)
+        if self.with_new_cmsis_dap:
+            m.submodules.queueram = self.queueram = ByteRam(QUEUE_DEPTH)
+            m.submodules.respram = self.respram = ByteRam(QUEUE_RESP_DEPTH)
 
         m.d.comb += self.dbgif.is_jtag.eq(self.isJTAG)
 
@@ -1939,9 +1940,6 @@ class CMSIS_DAP(Elaboratable):
         # Latch the read data at the rising edge of done signal
         m.d.comb += self.tfrram.we.eq(done_cdc==0b10)
 
-        # By default we are busy unless overridden
-        m.d.sync += self.busy.eq(1)
-
         with m.FSM(domain="sync") as decoder:
 
     #########################################################################################
@@ -1951,6 +1949,9 @@ class CMSIS_DAP(Elaboratable):
             with m.State('IDLE'):
                 m.d.sync += [
                     self.txedLen.eq(0),
+
+                    # Reset dispatcher return to standard mode for new packets
+                    self.dispatcher_return.eq(0),
 
                     # Default return is packet name followed by 0 (no error)
                     self.txBlock.word_select(0,16).eq(Cat(self.streamOut.payload,C(0,8))),
@@ -1964,6 +1965,7 @@ class CMSIS_DAP(Elaboratable):
                 # Only process if this is the start of a packet (i.e. it's not overrrun or similar)
                 with m.If(self.streamOut.valid & self.streamOut.ready & self.streamOut.first):
                     m.next = 'PacketSwitch'
+                    m.d.sync += self.busy.eq(1)
                 with m.Else():
                     m.d.sync += self.busy.eq(0)
 
@@ -1984,28 +1986,34 @@ class CMSIS_DAP(Elaboratable):
                                 DAP_JTAG_IDCODE, DAP_JTAG_Sequence, DAP_SWD_Sequence, DAP_JTAG_Configure,
                                 DAP_SWO_Transport, DAP_SWO_Mode, DAP_SWO_Control, DAP_SWO_ExtendedStatus):
                         m.d.sync+=self.rxLen.eq(2)
+                        m.d.sync += self.busy.eq(0)
                         m.next = 'RxParams'
 
                     with m.Case(DAP_HostStatus, DAP_Delay, DAP_Transfer, DAP_SWO_Data):
                         m.d.sync+=self.rxLen.eq(3)
+                        m.d.sync += self.busy.eq(0)
                         m.next = 'RxParams'
 
                     with m.Case(DAP_SWJ_Clock, DAP_TransferBlock, DAP_SWO_Baudrate):
                         m.d.sync+=self.rxLen.eq(5)
+                        m.d.sync += self.busy.eq(0)
                         m.next = 'RxParams'
 
                     with m.Case(DAP_WriteABORT, DAP_TransferConfigure):
                         m.d.sync+=self.rxLen.eq(6)
+                        m.d.sync += self.busy.eq(0)
                         m.next = 'RxParams'
 
                     with m.Case(DAP_SWJ_Pins):
                         m.d.sync+=self.rxLen.eq(7)
+                        m.d.sync += self.busy.eq(0)
                         m.next = 'RxParams'
 
                     if self.with_new_cmsis_dap:
                         with m.Case(DAP_ExecuteCommands):
                             # DAP_ExecuteCommands needs NumCmd (1 byte)
                             m.d.sync+=self.rxLen.eq(2)
+                            m.d.sync += self.busy.eq(0)
                             m.next = 'RxParams'
 
                         with m.Case(DAP_QueueCommands):
@@ -2015,9 +2023,12 @@ class CMSIS_DAP(Elaboratable):
                     with m.Default():
                         # Check if queue is active and this is a non-queue command
                         # If so, we need to execute queued commands first
-                        with m.If(self.queueActive):
-                            m.next = 'ExecuteQueuedFirst'
-                        with m.Else():
+                        if self.with_new_cmsis_dap:
+                            with m.If(self.queueActive):
+                                m.next = 'ExecuteQueuedFirst'
+                            with m.Else():
+                                m.next = 'Error'
+                        else:
                             m.next = 'Error'
 
     #########################################################################################
@@ -2035,6 +2046,7 @@ class CMSIS_DAP(Elaboratable):
                     # Don't grab more data if we've got what we were commanded for
                     with m.If(self.rxedLen+1==self.rxLen):
                         m.next = 'Dispatch'
+                        m.d.sync += self.busy.eq(1)
 
                 with m.Else():
                     # If we're showing ~valid then this packet is foreshortened
@@ -2049,17 +2061,123 @@ class CMSIS_DAP(Elaboratable):
             # Dispatch the command - we've got everything for this packet so let's process it
             # -------------------------------------------------------------------------------
             with m.State('Dispatch'):
-                # If queue is active and this is a standard command, execute queue first
-                with m.If((self.dispatcher_return == 0) & self.queueActive):
-                    self.RESP_ExecuteQueuedCommands_Setup(m)
-                with m.Else():
-                    # Initialize response packet with the command byte ONLY for standard commands
-                    with m.If(self.dispatcher_return == 0):
-                        m.d.sync += [
-                            self.txBlock.word_select(0, 8).eq(self.rxBlock.word_select(0, 8)),
-                            self.txLen.eq(1),
-                            self.txedLen.eq(0)
-                        ]
+                # Initialize response packet with the command byte
+                # Also reset dispatcher_return to ensure standard commands route to RESPOND
+                m.d.sync += [
+                    self.txBlock.word_select(0, 8).eq(self.rxBlock.word_select(0, 8)),
+                    self.txLen.eq(1),
+                    self.txedLen.eq(0),
+                    self.dispatcher_return.eq(0)
+                ]
+                
+                # If queue is active and this is a standard command, execute queue first (only when enabled)
+                if self.with_new_cmsis_dap:
+                    with m.If((self.dispatcher_return == 0) & self.queueActive):
+                        self.RESP_ExecuteQueuedCommands_Setup(m)
+                    with m.Else():
+                        with m.Switch(self.rxBlock.word_select(0,8)):
+
+                            # General Commands
+                            # ================
+                            with m.Case(DAP_Info):
+                                self.RESP_Info(m)
+
+                            with m.Case(DAP_HostStatus):
+                                self.RESP_HostStatus(m)
+
+                            with m.Case(DAP_Connect):
+                                self.RESP_Connect_Setup(m)
+
+                            with m.Case(DAP_Disconnect):
+                                self.RESP_Disconnect(m)
+
+                            with m.Case(DAP_WriteABORT):
+                                self.RESP_WriteABORT(m)
+
+                            with m.Case(DAP_Delay):
+                                self.RESP_Delay(m)
+
+                            with m.Case(DAP_ResetTarget):
+                                self.RESP_ResetTarget(m)
+
+                            # SWO Commands (only when new features enabled)
+                            # ============
+                            with m.Case(DAP_SWO_Transport):
+                                self.RESP_SWO_Transport(m)
+
+                            with m.Case(DAP_SWO_Mode):
+                                self.RESP_SWO_Mode(m)
+
+                            with m.Case(DAP_SWO_Baudrate):
+                                self.RESP_SWO_Baudrate(m)
+
+                            with m.Case(DAP_SWO_Control):
+                                self.RESP_SWO_Control(m)
+
+                            with m.Case(DAP_SWO_Status):
+                                self.RESP_SWO_Status(m)
+
+                            with m.Case(DAP_SWO_ExtendedStatus):
+                                self.RESP_SWO_ExtendedStatus(m)
+
+                            with m.Case(DAP_SWO_Data):
+                                self.RESP_SWO_Data(m)
+
+                            # Common SWD/JTAG Commands
+                            # ========================
+                            with m.Case(DAP_SWJ_Pins):
+                                self.RESP_SWJ_Pins_Setup(m)
+
+                            with m.Case(DAP_SWJ_Clock):
+                                self.RESP_SWJ_Clock(m)
+
+                            with m.Case(DAP_SWJ_Sequence):
+                                self.RESP_SWJ_Sequence_Setup(m)
+
+                            # SWD Commands
+                            # ============
+                            with m.Case(DAP_SWD_Configure):
+                                self.RESP_SWD_Configure(m)
+
+                            with m.Case(DAP_SWD_Sequence):
+                                self.RESP_Sequence_Setup(m)
+
+                            # JTAG Commands
+                            # =============
+                            with m.Case(DAP_JTAG_Sequence):
+                                self.RESP_Sequence_Setup(m)
+
+                            with m.Case(DAP_JTAG_Configure):
+                                self.RESP_JTAG_Configure_Setup(m)
+
+                            with m.Case(DAP_JTAG_IDCODE):
+                                self.RESP_JTAG_IDCODE_Setup(m)
+
+                            # Transfer Commands
+                            # =================
+                            with m.Case(DAP_TransferConfigure):
+                                self.RESP_TransferConfigure(m)
+
+                            with m.Case(DAP_Transfer):
+                                self.RESP_Transfer_Setup(m)
+
+                            with m.Case(DAP_TransferBlock):
+                                self.RESP_TransferBlock_Setup(m)
+
+                            # Atomic Commands
+                            # ===============
+                            with m.Case(DAP_ExecuteCommands):
+                                self.RESP_ExecuteCommands_Setup(m)
+
+                            with m.Case(DAP_QueueCommands):
+                                self.RESP_QueueCommands_Setup(m)
+
+                            # AOB
+                            # ===
+                            with m.Default():
+                                m.next = 'Error'
+                else:
+                    # When new features disabled, dispatch commands directly without queue check
                     with m.Switch(self.rxBlock.word_select(0,8)):
 
                         # General Commands
@@ -2084,30 +2202,6 @@ class CMSIS_DAP(Elaboratable):
 
                         with m.Case(DAP_ResetTarget):
                             self.RESP_ResetTarget(m)
-
-                        if self.with_new_cmsis_dap:
-                            # SWO Commands
-                            # ============
-                            with m.Case(DAP_SWO_Transport):
-                                self.RESP_SWO_Transport(m)
-
-                            with m.Case(DAP_SWO_Mode):
-                                self.RESP_SWO_Mode(m)
-
-                            with m.Case(DAP_SWO_Baudrate):
-                                self.RESP_SWO_Baudrate(m)
-
-                            with m.Case(DAP_SWO_Control):
-                                self.RESP_SWO_Control(m)
-
-                            with m.Case(DAP_SWO_Status):
-                                self.RESP_SWO_Status(m)
-
-                            with m.Case(DAP_SWO_ExtendedStatus):
-                                self.RESP_SWO_ExtendedStatus(m)
-
-                            with m.Case(DAP_SWO_Data):
-                                self.RESP_SWO_Data(m)
 
                         # Common SWD/JTAG Commands
                         # ========================
@@ -2150,16 +2244,7 @@ class CMSIS_DAP(Elaboratable):
                         with m.Case(DAP_TransferBlock):
                             self.RESP_TransferBlock_Setup(m)
 
-                        if self.with_new_cmsis_dap:
-                            # Atomic Commands
-                            # ===============
-                            with m.Case(DAP_ExecuteCommands):
-                                self.RESP_ExecuteCommands_Setup(m)
-
-                            with m.Case(DAP_QueueCommands):
-                                self.RESP_QueueCommands_Setup(m)
-
-                        # AOB
+                        # AOB (SWO and Atomic commands not supported in safe mode)
                         # ===
                         with m.Default():
                             m.next = 'Error'
@@ -2211,45 +2296,50 @@ class CMSIS_DAP(Elaboratable):
             with m.State('DAP_Wait_Connect_Done'):
                 self.RESP_Wait_Connect_Done(m)
 
-            # Atomic Command States
+            # Atomic Command States (only when new features enabled)
             # =====================
-            with m.State('DAP_ExecuteCommands_PROCESS'):
-                self.RESP_ExecuteCommands_Process(m)
+            if self.with_new_cmsis_dap:
+                with m.State('DAP_ExecuteCommands_PROCESS'):
+                    self.RESP_ExecuteCommands_Process(m)
 
-            with m.State('RESP_QueueCommands_Setup'):
-                self.RESP_QueueCommands_Setup(m)
+                with m.State('RESP_QueueCommands_Setup'):
+                    self.RESP_QueueCommands_Setup(m)
 
-            with m.State('DAP_QueueCommands_STORE'):
-                self.RESP_QueueCommands_Store(m)
+                with m.State('DAP_QueueCommands_STORE'):
+                    self.RESP_QueueCommands_Store(m)
 
-            with m.State('DAP_ExecuteQueued_PROCESS'):
-                self.RESP_ExecuteQueued_Process(m)
+                with m.State('DAP_ExecuteQueued_PROCESS'):
+                    self.RESP_ExecuteQueued_Process(m)
 
-            with m.State('ExecuteQueuedFirst'):
-                # When a non-queue command arrives while queue is active,
-                # we need to execute all queued commands first
-                self.RESP_ExecuteQueuedCommands_Setup(m)
+                with m.State('ExecuteQueuedFirst'):
+                    # When a non-queue command arrives while queue is active,
+                    # we need to execute all queued commands first
+                    self.RESP_ExecuteQueuedCommands_Setup(m)
 
     #########################################################################################
 
             with m.State('COMPLETE_COMMAND'):
-                with m.Switch(self.dispatcher_return):
-                    with m.Case(0): # Standard
-                        m.next = 'RESPOND'
-                    with m.Case(1): # ExecuteCommands
-                        m.d.sync += [
-                            self.execCmdCount.eq(self.execCmdCount + 1),
-                            self.execState.eq(0)
-                        ]
-                        m.next = 'DAP_ExecuteCommands_PROCESS'
-                    with m.Case(2): # ExecuteQueued
-                        m.d.sync += [
-                            self.txedLen.eq(0), # Start copying from txBlock
-                            self.execState.eq(31) # Copy response state
-                        ]
-                        m.next = 'DAP_ExecuteQueued_PROCESS'
-                    with m.Default():
-                        m.next = 'IDLE'
+                if self.with_new_cmsis_dap:
+                    with m.Switch(self.dispatcher_return):
+                        with m.Case(0): # Standard
+                            m.next = 'RESPOND'
+                        with m.Case(1): # ExecuteCommands
+                            m.d.sync += [
+                                self.execCmdCount.eq(self.execCmdCount + 1),
+                                self.execState.eq(0)
+                            ]
+                            m.next = 'DAP_ExecuteCommands_PROCESS'
+                        with m.Case(2): # ExecuteQueued
+                            m.d.sync += [
+                                self.txedLen.eq(0), # Start copying from txBlock
+                                self.execState.eq(31) # Copy response state
+                            ]
+                            m.next = 'DAP_ExecuteQueued_PROCESS'
+                        with m.Default():
+                            m.next = 'IDLE'
+                else:
+                    # When new features disabled, just go to RESPOND
+                    m.next = 'RESPOND'
 
             with m.State('RESPOND'):
                 m.d.sync += [
