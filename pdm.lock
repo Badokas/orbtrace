@@ -5,14 +5,14 @@
 groups = ["default", "test"]
 strategy = ["inherit_metadata"]
 lock_version = "4.5.0"
-content_hash = "sha256:085316445b5e29dd82aa0bf702379d30d610553041631fb7a6b6eca3d957c02c"
+content_hash = "sha256:1aa0b83c577a481d52fc4f67a1f332a9cb435bf3717728b04390a1ebf2fb8463"
 
 [[metadata.targets]]
 requires_python = ">=3.10,<3.12"
 
 [[package]]
 name = "amaranth"
-version = "0.5.4"
+version = "0.5.8"
 requires_python = "~=3.8"
 summary = "Amaranth hardware definition language"
 groups = ["default"]
@@ -23,8 +23,8 @@ dependencies = [
     "pyvcd<0.5,>=0.2.2",
 ]
 files = [
-    {file = "amaranth-0.5.4-py3-none-any.whl", hash = "sha256:ce7473b4220acc78474474fd132177ca545fb144d4e69e1c7dbfc2ed7d32bcf3"},
-    {file = "amaranth-0.5.4.tar.gz", hash = "sha256:a0ea7ffe358ab00d5524b53c43277d279723437be146c8250e26f6b349b8a4fd"},
+    {file = "amaranth-0.5.8-py3-none-any.whl", hash = "sha256:6c32bd3422c700d246904032c1252f0a84225d2bdf9e26de4bc7df2ec83a8b39"},
+    {file = "amaranth-0.5.8.tar.gz", hash = "sha256:a9d6221fdb002614e82ac3603d245827829f279e8eb5fc543c948ea3609328ea"},
 ]
 
 [[package]]
@@ -103,20 +103,12 @@ files = [
 
 [[package]]
 name = "cobs"
-version = "1.2.1"
+version = "1.2.2"
 requires_python = ">=3.6"
 summary = "Consistent Overhead Byte Stuffing (COBS)"
 groups = ["test"]
 files = [
-    {file = "cobs-1.2.1-cp310-cp310-win32.whl", hash = "sha256:54f8ea75af41ef17a6aa74089f15060c3413409322fbdd1263e028a91a87bdf0"},
-    {file = "cobs-1.2.1-cp310-cp310-win_amd64.whl", hash = "sha256:e4107c15eefa5f3ce15e5fa3f7fd6d3aa81be839140f35943fb42b8d86e5125e"},
-    {file = "cobs-1.2.1-cp311-cp311-win32.whl", hash = "sha256:f6ab84b1c975e144a83e11c454066e282374e776a1a79eedd06d0151297ae2f3"},
-    {file = "cobs-1.2.1-cp311-cp311-win_amd64.whl", hash = "sha256:046933f36200f4163abd938adcb1500c1a7a394955ce20c9e3ebb79e78eabfdf"},
-    {file = "cobs-1.2.1-cp312-cp312-win32.whl", hash = "sha256:141107fb3b764772f6db6a52af8158457e00e499f75e3794cb67ea11444839c5"},
-    {file = "cobs-1.2.1-cp312-cp312-win_amd64.whl", hash = "sha256:cb02967314f0db41bf04bc475e4963c079912884586003c8290d82cd0f07d621"},
-    {file = "cobs-1.2.1-cp313-cp313-win32.whl", hash = "sha256:5857c85de70f244648d2a5ee1f28e2aa9313752ebd44c8089343c086dd184a77"},
-    {file = "cobs-1.2.1-cp313-cp313-win_amd64.whl", hash = "sha256:3431da8248d91c241ad98ceb08df00824574421132e42359cd31080a1e13bf24"},
-    {file = "cobs-1.2.1.tar.gz", hash = "sha256:2af7f8791cde1ae7c6b936f5d0c35fe29feb10de25f79c15b0af0d6729783cc0"},
+    {file = "cobs-1.2.2.tar.gz", hash = "sha256:dbdd5e32111d72786f83d0c269215dcd6ac629b1ac1962c6878221f3b2ca98da"},
 ]
 
 [[package]]
@@ -263,7 +255,7 @@ groups = ["default"]
 
 [[package]]
 name = "luna-usb"
-version = "0.2.0"
+version = "0.2.2"
 requires_python = ">=3.9"
 summary = "Amaranth HDL framework for FPGA-based USB solutions"
 groups = ["default"]
@@ -276,8 +268,8 @@ dependencies = [
     "usb-protocol~=0.9.1",
 ]
 files = [
-    {file = "luna_usb-0.2.0-py3-none-any.whl", hash = "sha256:d07543cca931b63dac951387ebcb51b284c06bb42c042f19cafbbd53ace05bed"},
-    {file = "luna_usb-0.2.0.tar.gz", hash = "sha256:ee105e3d177fb73adf1f8acf13a11978737579b10312b2f799df8c75058eba9f"},
+    {file = "luna_usb-0.2.2-py3-none-any.whl", hash = "sha256:ca9f4073356827134495f3f2664254c5f5d046ffc6a9d41a55fb97c13edc20cc"},
+    {file = "luna_usb-0.2.2.tar.gz", hash = "sha256:e25b61e178bc1c3a9d8ba599e7048971f7da8296ed418fb7984faa81df08fb5b"},
 ]
 
 [[package]]
@@ -376,6 +368,17 @@ files = [
 ]
 
 [[package]]
+name = "pygments"
+version = "2.19.2"
+requires_python = ">=3.8"
+summary = "Pygments is a syntax highlighting package written in Python."
+groups = ["test"]
+files = [
+    {file = "pygments-2.19.2-py3-none-any.whl", hash = "sha256:86540386c03d588bb81d44bc3928634ff26449851e99741617ecb9037ee5ec0b"},
+    {file = "pygments-2.19.2.tar.gz", hash = "sha256:636cb2477cec7f8952536970bc533bc43743542f70392ae026374600add5b887"},
+]
+
+[[package]]
 name = "pyserial"
 version = "3.5"
 summary = "Python Serial Port Extension"
@@ -387,21 +390,22 @@ files = [
 
 [[package]]
 name = "pytest"
-version = "8.3.5"
-requires_python = ">=3.8"
+version = "9.0.2"
+requires_python = ">=3.10"
 summary = "pytest: simple powerful testing with Python"
 groups = ["test"]
 dependencies = [
-    "colorama; sys_platform == \"win32\"",
-    "exceptiongroup>=1.0.0rc8; python_version < \"3.11\"",
-    "iniconfig",
-    "packaging",
+    "colorama>=0.4; sys_platform == \"win32\"",
+    "exceptiongroup>=1; python_version < \"3.11\"",
+    "iniconfig>=1.0.1",
+    "packaging>=22",
     "pluggy<2,>=1.5",
+    "pygments>=2.7.2",
     "tomli>=1; python_version < \"3.11\"",
 ]
 files = [
-    {file = "pytest-8.3.5-py3-none-any.whl", hash = "sha256:c69214aa47deac29fad6c2a4f590b9c4a9fdb16a403176fe154b79c0b4d4d820"},
-    {file = "pytest-8.3.5.tar.gz", hash = "sha256:f4efe70cc14e511565ac476b57c279e12a855b11f48f212af1080ef2263d3845"},
+    {file = "pytest-9.0.2-py3-none-any.whl", hash = "sha256:711ffd45bf766d5264d487b917733b453d917afd2b0ad65223959f59089f875b"},
+    {file = "pytest-9.0.2.tar.gz", hash = "sha256:75186651a92bd89611d1d9fc20f0b4345fd827c41ccd5c299a868a05d70edf11"},
 ]
 
 [[package]]

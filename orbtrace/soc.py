@@ -353,9 +353,25 @@ class OrbSoC(SoCCore):
             )
             self.usb.add_endpoint(in_ep_v1)
 
+            # LUNA Workaround: Set max_packet_size to 65 for the OUT endpoint.
+            # 
+            # Reason: LUNA's USBStreamOutEndpoint "stitches" consecutive full-sized packets
+            # (64 bytes) together into a single continuous stream. When this happens, it 
+            # only pulses the 'first' signal for the very beginning of the first packet.
+            # 
+            # The CMSIS-DAP FSM in `orbtrace/debug/cmsis_dap.py` relies on the 'first' signal
+            # to reset its internal state and prepare for a new command. If multiple 64-byte
+            # packets are sent consecutively, the 'first' signal is suppressed for all but 
+            # the first packet, causing the FSM to fail to synchronize and hang.
+            # 
+            # Setting max_packet_size to 65 ensures that a standard 64-byte packet is 
+            # always seen as a "short packet" by LUNA, preventing the stitching behavior
+            # and ensuring 'first' is pulsed for every command.
+            #
+            # This behavior was verified as still present in luna-usb 0.2.2.
             out_ep_v1 = USBStreamOutEndpoint(
                 endpoint_number = out_ep_num,
-                max_packet_size = 65, # Workaround for interrupt. TODO: Revert to 64 after this has been fixed in LUNA.
+                max_packet_size = 65,
             )
             self.usb.add_endpoint(out_ep_v1)
 

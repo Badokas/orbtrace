@@ -1,4 +1,5 @@
 from amaranth                import *
+from amaranth.lib            import memory
 from .dbgIF                  import DBGIF
 from ..git_version           import get_version
 
@@ -129,12 +130,13 @@ class WideRam(Elaboratable):
         self.dat_r = Signal(32)
         self.dat_w = Signal(32)
         self.we    = Signal()
-        self.mem   = Memory(width=32, depth=MAX_MSG_LEN//4)
+        self.mem   = memory.Memory(shape=32, depth=MAX_MSG_LEN//4, init=[])
 
     def elaborate(self, platform):
         m = Module()
-        m.submodules.rdport = rdport = self.mem.read_port()
-        m.submodules.wrport = wrport = self.mem.write_port()
+        m.submodules.mem = self.mem
+        rdport = self.mem.read_port()
+        wrport = self.mem.write_port()
         m.d.comb += [
             rdport.addr.eq(self.adr),
             wrport.addr.eq(self.adr),
@@ -216,8 +218,8 @@ class CMSIS_DAP(Elaboratable):
         self.transferCCount = Signal(16)     # Number of transfers 1..65535
 
         # CMSIS-DAP Configuration info
-        self.waitRetry      = Signal(16,reset=4096) # Number of transfer retries after WAIT response
-        self.matchRetry     = Signal(16,reset=16)   # Number of retries on reads with Value Match in DAP_Transfer
+        self.waitRetry      = Signal(16,init=4096) # Number of transfer retries after WAIT response
+        self.matchRetry     = Signal(16,init=16)   # Number of retries on reads with Value Match in DAP_Transfer
 
         self.dbgif      = dbgif
 

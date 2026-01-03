@@ -1,7 +1,7 @@
 from migen import *
 
 import amaranth
-from amaranth.hdl.rec import DIR_FANIN, DIR_FANOUT, DIR_NONE
+
 
 from luna.gateware.stream import StreamInterface
 

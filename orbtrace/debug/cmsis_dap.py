@@ -1,4 +1,5 @@
 from amaranth                import *
+from amaranth.lib            import memory
 from .dbgIF                  import DBGIF
 from ..git_version           import get_version
 
@@ -156,12 +157,13 @@ class WideRam(Elaboratable):
         self.dat_r = Signal(32)
         self.dat_w = Signal(32)
         self.we    = Signal()
-        self.mem   = Memory(width=32, depth=MAX_MSG_LEN//4)
+        self.mem   = memory.Memory(shape=32, depth=MAX_MSG_LEN//4, init=[])
 
     def elaborate(self, platform):
         m = Module()
-        m.submodules.rdport = rdport = self.mem.read_port()
-        m.submodules.wrport = wrport = self.mem.write_port()
+        m.submodules.memory = self.mem
+        rdport = self.mem.read_port()
+        wrport = self.mem.write_port()
         m.d.comb += [
             rdport.addr.eq(self.adr),
             wrport.addr.eq(self.adr),
@@ -185,12 +187,13 @@ class ByteRam(Elaboratable):
         self.dat_r = Signal(8)
         self.dat_w = Signal(8)
         self.we    = Signal()
-        self.mem   = Memory(width=8, depth=depth)
+        self.mem   = memory.Memory(shape=8, depth=depth, init=[])
 
     def elaborate(self, platform):
         m = Module()
-        m.submodules.rdport = rdport = self.mem.read_port()
-        m.submodules.wrport = wrport = self.mem.write_port()
+        m.submodules.memory = self.mem
+        rdport = self.mem.read_port()
+        wrport = self.mem.write_port()
         m.d.comb += [
             rdport.addr.eq(self.adr),
             wrport.addr.eq(self.adr),
@@ -273,13 +276,13 @@ class CMSIS_DAP(Elaboratable):
         self.transferCCount = Signal(16)     # Number of transfers 1..65535
 
         # CMSIS-DAP Configuration info
-        self.waitRetry      = Signal(16,reset=4096) # Number of transfer retries after WAIT response
-        self.matchRetry     = Signal(16,reset=16)   # Number of retries on reads with Value Match in DAP_Transfer
+        self.waitRetry      = Signal(16,init=4096) # Number of transfer retries after WAIT response
+        self.matchRetry     = Signal(16,init=16)   # Number of retries on reads with Value Match in DAP_Transfer
 
         # SWO Configuration and State
         self.swoTransport   = Signal(8)      # SWO transport mode (0=None, 1=Data cmd, 2=WinUSB)
         self.swoMode        = Signal(8)      # SWO capture mode (0=Off, 1=UART, 2=Manchester)
-        self.swoBaudrate    = Signal(32, reset=1000000)  # SWO baudrate (default 1MHz)
+        self.swoBaudrate    = Signal(32, init=1000000)  # SWO baudrate (default 1MHz)
         self.swoActive      = Signal()       # SWO capture is active
         self.swoOverrun     = Signal()       # SWO buffer overrun occurred
 
@@ -1203,7 +1206,8 @@ class CMSIS_DAP(Elaboratable):
                     m.d.sync += [
                         self.rxBlock.word_select(0, 8).eq(self.streamOut.payload),
                         self.rxedLen.eq(1),
-                        self.execState.eq(1)
+                        self.execState.eq(1),
+                        self.busy.eq(1) # Hold off stream while we decode parameters in next state
                     ]
                 with m.Else():
                     with m.If(~self.streamOut.valid):
@@ -1247,10 +1251,18 @@ class CMSIS_DAP(Elaboratable):
                             self.rxBlock.word_select(self.rxedLen, 8).eq(self.streamOut.payload),
                             self.rxedLen.eq(self.rxedLen + 1)
                         ]
+                        # If this is the last byte, assert busy to stop stream for next cycle (Transition/Else cycle)
+                        with m.If(self.rxedLen + 1 == self.rxLen):
+                             m.d.sync += self.busy.eq(1)
+                        with m.Else():
+                             m.d.sync += self.busy.eq(0)
                     with m.Else():
                         m.d.sync += self.busy.eq(0)
                 with m.Else():
-                    m.d.sync += self.execState.eq(3)
+                    m.d.sync += [
+                        self.execState.eq(3),
+                        self.busy.eq(1) # Stop stream as we move to execution
+                    ]
 
             # Execute command
             with m.Case(3):
@@ -1259,7 +1271,8 @@ class CMSIS_DAP(Elaboratable):
                     self.execFromQueue.eq(0),
                     # Echo command byte
                     self.txBlock.word_select(self.txLen, 8).eq(self.rxBlock.word_select(0, 8)),
-                    self.txLen.eq(self.txLen + 1)
+                    self.txLen.eq(self.txLen + 1),
+                    self.busy.eq(1) # Maintain busy
                 ]
                 m.next = 'Dispatch'
 
@@ -2063,19 +2076,51 @@ class CMSIS_DAP(Elaboratable):
             with m.State('Dispatch'):
                 # Initialize response packet with the command byte
                 # Also reset dispatcher_return to ensure standard commands route to RESPOND
-                m.d.sync += [
-                    self.txBlock.word_select(0, 8).eq(self.rxBlock.word_select(0, 8)),
-                    self.txLen.eq(1),
-                    self.txedLen.eq(0),
-                    self.dispatcher_return.eq(0)
-                ]
+                if self.with_new_cmsis_dap:
+                    with m.If(self.dispatcher_return == 0):
+                        m.d.sync += [
+                            self.txBlock.word_select(0, 8).eq(self.rxBlock.word_select(0, 8)),
+                            self.txLen.eq(1),
+                            self.txedLen.eq(0),
+                            self.dispatcher_return.eq(0)
+                        ]
+                else:
+                    m.d.sync += [
+                        self.txBlock.word_select(0, 8).eq(self.rxBlock.word_select(0, 8)),
+                        self.txLen.eq(1),
+                        self.txedLen.eq(0),
+                        self.dispatcher_return.eq(0)
+                    ]
+                
                 
                 # If queue is active and this is a standard command, execute queue first (only when enabled)
+                
+                # Check if we should execute from queue (New Mode only)
+                execute_queue = Signal()
                 if self.with_new_cmsis_dap:
-                    with m.If((self.dispatcher_return == 0) & self.queueActive):
-                        self.RESP_ExecuteQueuedCommands_Setup(m)
-                    with m.Else():
+                    m.d.comb += execute_queue.eq((self.dispatcher_return == 0) & self.queueActive)
+                    
+                    # HANDLING FOR ATOMIC COMMANDS FLOW CONTROL
+                    # For atomic commands (dispatcher_return == 1), we are processing stream inline.
+                    # Internal processing states (Info, HostStatus, etc) that do not consume stream 
+                    # must assert busy=1 to prevent testbench/host from advancing stream.
+                    # Stream-consuming states (Sequences, Transfers) must keep busy=0.
+                    with m.If(self.dispatcher_return == 1):
                         with m.Switch(self.rxBlock.word_select(0,8)):
+                            with m.Case(DAP_SWJ_Sequence, DAP_SWD_Sequence, DAP_JTAG_Sequence, 
+                                        DAP_JTAG_Configure, DAP_JTAG_IDCODE, 
+                                        DAP_Transfer, DAP_TransferBlock):
+                                    m.d.sync += self.busy.eq(0)
+                            with m.Default():
+                                    m.d.sync += self.busy.eq(1)
+                else:
+                    m.d.comb += execute_queue.eq(0)
+
+                with m.If(execute_queue):
+                    if self.with_new_cmsis_dap:
+                        self.RESP_ExecuteQueuedCommands_Setup(m)
+                with m.Else():
+                    with m.Switch(self.rxBlock.word_select(0,8)):
 
                             # General Commands
                             # ================
@@ -2102,26 +2147,27 @@ class CMSIS_DAP(Elaboratable):
 
                             # SWO Commands (only when new features enabled)
                             # ============
-                            with m.Case(DAP_SWO_Transport):
-                                self.RESP_SWO_Transport(m)
+                            if self.with_new_cmsis_dap:
+                                with m.Case(DAP_SWO_Transport):
+                                    self.RESP_SWO_Transport(m)
 
-                            with m.Case(DAP_SWO_Mode):
-                                self.RESP_SWO_Mode(m)
+                                with m.Case(DAP_SWO_Mode):
+                                    self.RESP_SWO_Mode(m)
 
-                            with m.Case(DAP_SWO_Baudrate):
-                                self.RESP_SWO_Baudrate(m)
+                                with m.Case(DAP_SWO_Baudrate):
+                                    self.RESP_SWO_Baudrate(m)
 
-                            with m.Case(DAP_SWO_Control):
-                                self.RESP_SWO_Control(m)
+                                with m.Case(DAP_SWO_Control):
+                                    self.RESP_SWO_Control(m)
 
-                            with m.Case(DAP_SWO_Status):
-                                self.RESP_SWO_Status(m)
+                                with m.Case(DAP_SWO_Status):
+                                    self.RESP_SWO_Status(m)
 
-                            with m.Case(DAP_SWO_ExtendedStatus):
-                                self.RESP_SWO_ExtendedStatus(m)
+                                with m.Case(DAP_SWO_ExtendedStatus):
+                                    self.RESP_SWO_ExtendedStatus(m)
 
-                            with m.Case(DAP_SWO_Data):
-                                self.RESP_SWO_Data(m)
+                                with m.Case(DAP_SWO_Data):
+                                    self.RESP_SWO_Data(m)
 
                             # Common SWD/JTAG Commands
                             # ========================
@@ -2166,88 +2212,17 @@ class CMSIS_DAP(Elaboratable):
 
                             # Atomic Commands
                             # ===============
-                            with m.Case(DAP_ExecuteCommands):
-                                self.RESP_ExecuteCommands_Setup(m)
+                            if self.with_new_cmsis_dap:
+                                with m.Case(DAP_ExecuteCommands):
+                                    self.RESP_ExecuteCommands_Setup(m)
 
-                            with m.Case(DAP_QueueCommands):
-                                self.RESP_QueueCommands_Setup(m)
+                                with m.Case(DAP_QueueCommands):
+                                    self.RESP_QueueCommands_Setup(m)
 
                             # AOB
                             # ===
                             with m.Default():
                                 m.next = 'Error'
-                else:
-                    # When new features disabled, dispatch commands directly without queue check
-                    with m.Switch(self.rxBlock.word_select(0,8)):
-
-                        # General Commands
-                        # ================
-                        with m.Case(DAP_Info):
-                            self.RESP_Info(m)
-
-                        with m.Case(DAP_HostStatus):
-                            self.RESP_HostStatus(m)
-
-                        with m.Case(DAP_Connect):
-                            self.RESP_Connect_Setup(m)
-
-                        with m.Case(DAP_Disconnect):
-                            self.RESP_Disconnect(m)
-
-                        with m.Case(DAP_WriteABORT):
-                            self.RESP_WriteABORT(m)
-
-                        with m.Case(DAP_Delay):
-                            self.RESP_Delay(m)
-
-                        with m.Case(DAP_ResetTarget):
-                            self.RESP_ResetTarget(m)
-
-                        # Common SWD/JTAG Commands
-                        # ========================
-                        with m.Case(DAP_SWJ_Pins):
-                            self.RESP_SWJ_Pins_Setup(m)
-
-                        with m.Case(DAP_SWJ_Clock):
-                            self.RESP_SWJ_Clock(m)
-
-                        with m.Case(DAP_SWJ_Sequence):
-                            self.RESP_SWJ_Sequence_Setup(m)
-
-                        # SWD Commands
-                        # ============
-                        with m.Case(DAP_SWD_Configure):
-                            self.RESP_SWD_Configure(m)
-
-                        with m.Case(DAP_SWD_Sequence):
-                            self.RESP_Sequence_Setup(m)
-
-                        # JTAG Commands
-                        # =============
-                        with m.Case(DAP_JTAG_Sequence):
-                            self.RESP_Sequence_Setup(m)
-
-                        with m.Case(DAP_JTAG_Configure):
-                            self.RESP_JTAG_Configure_Setup(m)
-
-                        with m.Case(DAP_JTAG_IDCODE):
-                            self.RESP_JTAG_IDCODE_Setup(m)
-
-                        # Transfer Commands
-                        # =================
-                        with m.Case(DAP_TransferConfigure):
-                            self.RESP_TransferConfigure(m)
-
-                        with m.Case(DAP_Transfer):
-                            self.RESP_Transfer_Setup(m)
-
-                        with m.Case(DAP_TransferBlock):
-                            self.RESP_TransferBlock_Setup(m)
-
-                        # AOB (SWO and Atomic commands not supported in safe mode)
-                        # ===
-                        with m.Default():
-                            m.next = 'Error'
 
     #########################################################################################
 
@@ -2326,7 +2301,8 @@ class CMSIS_DAP(Elaboratable):
                         with m.Case(1): # ExecuteCommands
                             m.d.sync += [
                                 self.execCmdCount.eq(self.execCmdCount + 1),
-                                self.execState.eq(0)
+                                self.execState.eq(0),
+                                self.busy.eq(0) # Ensure we accept next command byte
                             ]
                             m.next = 'DAP_ExecuteCommands_PROCESS'
                         with m.Case(2): # ExecuteQueued
